@@ -42,9 +42,7 @@ class _ConversationListScreenState extends State<ConversationListScreen> {
   void didChangeDependencies() {
     if (widget.chatConversation != null) {
       final currentUserId = context.read<AppCubit>().state.user.id!;
-      context
-          .read<ConversationsCubit>()
-          .fetchChatMessages(widget.chatConversation!.id!.toString());
+      // The chat screen performs the single initial fetch itself.
       context.router.push(
         ConvesationChatRoute(
           recipient: widget.chatConversation!.recipient,
@@ -167,11 +165,8 @@ class _ConversationListScreenState extends State<ConversationListScreen> {
                           onTap: () {
                             if (currentUserId == null) return;
 
-                            context
-                                .read<ConversationsCubit>()
-                                .startPollingMessages(
-                                  conversation.id!.toString(),
-                                );
+                            // The chat screen starts (and stops) its own
+                            // message polling.
                             context.router.push(
                               ConvesationChatRoute(
                                 recipient: conversation.recipient,

@@ -1,5 +1,6 @@
 import 'package:intl/intl.dart';
 import 'package:flutter/material.dart';
+import 'package:snip_fair/core/errors/domain_error.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:snip_fair/core/di/injector.dart';
@@ -9,7 +10,6 @@ import 'package:snip_fair/core/presentation/widgets/app_text.dart';
 import 'package:snip_fair/core/presentation/widgets/custom_appbar.dart';
 import 'package:snip_fair/core/data/repositories/profile_repository.dart';
 import 'package:snip_fair/core/domain/entities/stylist_escrow/escrow_item.dart';
-import 'package:snip_fair/core/errors/exception/remote_exception.dart';
 import 'package:snip_fair/features/account/seller/earnings/cubit/escrow_breakdown_cubit.dart';
 
 /// Full breakdown of a stylist's held escrow funds — reached by tapping the
@@ -42,10 +42,12 @@ class _SellerEscrowBreakdownView extends StatelessWidget {
           builder: (context, state) {
             final s = state.escrowState;
 
-            if (s.isLoading) {
+            // Pull-to-refresh and background refreshes keep the breakdown
+            // on screen; the spinner / error view are for when there is none.
+            if (s.isLoading && s.data == null) {
               return const Center(child: CircularProgressIndicator());
             }
-            if (s.hasError) {
+            if (s.hasError && s.data == null) {
               return _ErrorView(
                 error: s.error,
                 onRetry: () => context.read<EscrowBreakdownCubit>().fetch(),
@@ -170,18 +172,12 @@ class _ErrorView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Surface the actual failure on screen (status code + backend message)
-    // so we don't have to dig through the Flutter console for diagnosis.
-    // Kept as a plain readout, not hidden behind a "details" toggle.
-    int? statusCode;
-    String? serverMessage;
-    String? kindLabel;
-    if (error is RemoteException) {
-      final e = error! as RemoteException;
-      statusCode = e.statusCode;
-      serverMessage = e.errorResponse?.message;
-      kindLabel = e.kind.name;
-    }
+    // What the user is told: the server's own message or a friendly
+    // fallback — never status codes, error kinds or endpoint paths.
+    final message = DomainError.from(
+      error,
+      fallback: 'Please check your connection and try again.',
+    ).message;
 
     return Center(
       child: Padding(
@@ -202,41 +198,12 @@ class _ErrorView extends StatelessWidget {
               textAlign: TextAlign.center,
             ),
             12.verticalSpace,
-            // Diagnostic block — visible to help identify 401/404/500/etc.
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(8),
-                color: Colors.white,
-                border: Border.all(color: AppColors.grey1),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  AppText(
-                    text: 'Status: ${statusCode ?? 'n/a'}'
-                        '${kindLabel != null ? '  ($kindLabel)' : ''}',
-                    fontSize: 12,
-                    color: Colors.grey.shade800,
-                  ),
-                  if ((serverMessage ?? '').isNotEmpty) ...[
-                    4.verticalSpace,
-                    AppText(
-                      text: 'Message: $serverMessage',
-                      fontSize: 12,
-                      color: Colors.grey.shade800,
-                    ),
-                  ],
-                  4.verticalSpace,
-                  AppText(
-                    text:
-                        'GET /stylist/escrow — see Flutter console for the raw response body.',
-                    fontSize: 11,
-                    color: Colors.grey.shade600,
-                  ),
-                ],
-              ),
+            AppText(
+              key: const Key('escrow_error_message'),
+              text: message,
+              fontSize: 13,
+              color: Colors.grey.shade600,
+              textAlign: TextAlign.center,
             ),
             16.verticalSpace,
             TextButton(

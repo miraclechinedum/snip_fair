@@ -1,3 +1,4 @@
+import 'package:snip_fair/core/errors/domain_error.dart';
 import 'dart:async';
 
 import 'package:bloc/bloc.dart';
@@ -31,6 +32,7 @@ class StylistSellerDetailsCubit extends Cubit<StylistSellerDetailsState> {
   Future<void> _getSellerProfileById(String id) async {
     emit(state.copyWith(sellerDetails: const ProcessState.loading()));
     final response = await _appointmentRepository.customerFetchStylistById(id);
+    if (isClosed) return;
     response.when(
       success: (data) {
         emit(state.copyWith(sellerDetails: ProcessState.success(data)));
@@ -55,6 +57,7 @@ class StylistSellerDetailsCubit extends Cubit<StylistSellerDetailsState> {
     final response = await _appointmentRepository.customerFetchPortfolioList(
       stylistId: stylistId?.toString(),
     );
+    if (isClosed) return;
     response.when(
       success: (data) {
         emit(state.copyWith(sellePortfolio: ProcessState.success(data)));
@@ -71,6 +74,7 @@ class StylistSellerDetailsCubit extends Cubit<StylistSellerDetailsState> {
       type: 'profile',
       typeId: stylistId,
     );
+    if (isClosed) return false;
     return response.when(
       success: (data) {
         // Optionally handle success state if needed
@@ -80,7 +84,7 @@ class StylistSellerDetailsCubit extends Cubit<StylistSellerDetailsState> {
       failure: (error) {
         // Optionally handle error state if needed
         Fluttertoast.showToast(
-          msg: error.errorResponse?.message ?? 'Action failed',
+          msg: DomainError.from(error, fallback: 'Action failed').message,
         );
         return false;
       },

@@ -1,3 +1,4 @@
+import 'package:snip_fair/core/presentation/widgets/verified_badge.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:iconsax/iconsax.dart';
 import 'package:flutter/material.dart';
@@ -16,6 +17,8 @@ import 'package:snip_fair/features/explore/widgets/popular_styles_card.dart';
 import 'package:snip_fair/features/explore/widgets/default_stylist_card.dart';
 import 'package:snip_fair/core/domain/entities/seller_details/seller_details.dart';
 import 'package:snip_fair/features/stylists/stylist_profile/cubit/stylist_seller_details_cubit.dart';
+import 'package:snip_fair/core/presentation/cubit/app_cubit.dart';
+import 'package:snip_fair/features/safety/widgets/safety_user_actions.dart';
 
 @RoutePage()
 class StylistSellerDetailsScreen extends StatelessWidget implements AutoRouteWrapper {
@@ -83,6 +86,7 @@ class StylistSellerDetailsScreen extends StatelessWidget implements AutoRouteWra
         expandedHeight: 500.h,
         forceElevated: innerBoxIsScrolled,
         pinned: true,
+        actions: const [_StylistSafetyMenu()],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(kTextTabBarHeight),
           child: ColoredBox(
@@ -243,11 +247,12 @@ class StylistSellerDetailsScreen extends StatelessWidget implements AutoRouteWra
                                 fontWeight: FontWeight.w600,
                               ),
                               10.horizontalSpace,
-                              if (state.sellerDetails.data?.status == 'verified')
-                                Icon(
-                                  Iconsax.verify5,
-                                  color: Colors.green.shade500,
-                                ),
+                              // Identity verification is the backend's
+                              // identity_verified, not the account status.
+                              VerifiedBadge(
+                                verified: state.sellerDetails.data?.identityVerified,
+                                size: 22,
+                              ),
                             ],
                           ),
                           AppText(
@@ -866,6 +871,31 @@ class FullScreenImageView extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Report / Block for the stylist on this profile (signed-in users only,
+/// never on one's own profile).
+class _StylistSafetyMenu extends StatelessWidget {
+  const _StylistSafetyMenu();
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.watch<AppCubit>().state;
+    final seller = context.select(
+      (StylistSellerDetailsCubit cubit) => cubit.state.sellerDetails.data,
+    );
+    final sellerId = seller?.id?.toString();
+    if (app.status != AuthStatus.authenticated ||
+        sellerId == null ||
+        sellerId == app.user.id?.toString()) {
+      return const SizedBox.shrink();
+    }
+    return SafetyUserMenu(
+      userId: sellerId,
+      userName: seller?.name,
+      iconColor: Colors.white,
     );
   }
 }

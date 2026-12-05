@@ -19,6 +19,7 @@ import 'package:snip_fair/core/presentation/widgets/keyboard_dismisser.dart';
 import 'package:snip_fair/core/presentation/cubit/app_cubit.dart' show AppCubit;
 import 'package:snip_fair/core/presentation/widgets/buttons/custom_button.dart';
 import 'package:snip_fair/features/authentication/verify_email/cubit/verify_email_cubit.dart';
+import 'package:snip_fair/features/authentication/verify_email/email_verification_notice.dart';
 
 @RoutePage()
 class VerifyEmailScreen extends BaseStatelessPage<VerifyEmailCubit> implements AutoRouteWrapper {
@@ -78,9 +79,19 @@ class VerifyEmailScreen extends BaseStatelessPage<VerifyEmailCubit> implements A
                       fontWeight: FontWeight.bold,
                     ),
                     5.verticalSpace,
-                    AppText(
-                      text: 'An email has been sent to $email',
-                    ),
+                    // Created, but the email could not be sent: say so and
+                    // point at "Resend code" (not a failure).
+                    if (EmailVerificationNotice.forEmail(email)
+                        case final notice?)
+                      AppText(
+                        key: const Key('verify_email_not_sent_notice'),
+                        text: notice,
+                        color: AppColors.black,
+                      )
+                    else
+                      AppText(
+                        text: 'An email has been sent to $email',
+                      ),
                     20.verticalSpace,
                     Text(
                       'Please input the code that was sent to your email',
@@ -195,12 +206,14 @@ class _ResendVerificationButtonState extends State<ResendVerificationButton> {
     setState(() => _loading = true);
 
     try {
-      final maybeFuture = context.read<VerifyEmailCubit>().resendVerificationEmail(widget.email);
-      await maybeFuture;
-      // start cooldown after attempting resend
-      if (mounted) _startCooldown();
+      final sent = await context
+          .read<VerifyEmailCubit>()
+          .resendVerificationEmail(widget.email);
+      // Cooldown only after a sent code: a failed send (e.g. the mail
+      // service is down, 503 MAIL_DELIVERY_FAILED) may be retried at once.
+      if (sent && mounted) _startCooldown();
     } catch (_) {
-      // still start a cooldown to prevent spamming; adjust if you prefer otherwise
+      // Unexpected: still a short pause against spamming.
       if (mounted) _startCooldown();
     } finally {
       if (mounted) setState(() => _loading = false);

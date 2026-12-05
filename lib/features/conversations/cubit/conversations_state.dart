@@ -19,6 +19,7 @@ class ConversationsState extends Equatable {
     this.paymentRequestUpdateSeq = 0,
     this.unreadConversationsCount,
     this.paymentProgress = const {},
+    this.activeConversationId,
   });
 
   final ProcessState<List<ChatConversation>> conversationsState;
@@ -45,8 +46,14 @@ class ConversationsState extends Equatable {
   /// count endpoint is cheap and always current.
   final int? unreadConversationsCount;
 
+  /// The conversation whose messages [chatMessagesState] holds — the chat
+  /// screen on top. Responses and pushes for any other conversation never
+  /// touch [chatMessagesState]. Null when no chat is open.
+  final String? activeConversationId;
+
   @override
   List<Object?> get props => [
+        activeConversationId,
         conversationsState,
         chatMessagesState,
         chatPaginationData,
@@ -66,8 +73,14 @@ class ConversationsState extends Equatable {
     int? paymentRequestUpdateSeq,
     int? unreadConversationsCount,
     Map<int, PaymentRequestPaymentProgress>? paymentProgress,
+    String? activeConversationId,
+    bool clearActiveConversation = false,
+    bool clearUnreadConversationsCount = false,
   }) {
     return ConversationsState._(
+      activeConversationId: clearActiveConversation
+          ? null
+          : activeConversationId ?? this.activeConversationId,
       conversationsState: conversationsState ?? this.conversationsState,
       chatMessagesState: chatMessagesState ?? this.chatMessagesState,
       chatPaginationData: chatPaginationData ?? this.chatPaginationData,
@@ -77,8 +90,9 @@ class ConversationsState extends Equatable {
           lastUpdatedPaymentRequestId ?? this.lastUpdatedPaymentRequestId,
       paymentRequestUpdateSeq:
           paymentRequestUpdateSeq ?? this.paymentRequestUpdateSeq,
-      unreadConversationsCount:
-          unreadConversationsCount ?? this.unreadConversationsCount,
+      unreadConversationsCount: clearUnreadConversationsCount
+          ? null
+          : unreadConversationsCount ?? this.unreadConversationsCount,
       paymentProgress: paymentProgress ?? this.paymentProgress,
     );
   }

@@ -17,11 +17,12 @@ class DisputesState extends Equatable {
     List<Dispute>? disputes,
     bool? isLoading,
     String? errorMessage,
+    bool clearError = false,
   }) {
     return DisputesState._(
       disputes: disputes ?? this.disputes,
       isLoading: isLoading ?? this.isLoading,
-      errorMessage: errorMessage ?? this.errorMessage,
+      errorMessage: clearError ? null : errorMessage ?? this.errorMessage,
     );
   }
 

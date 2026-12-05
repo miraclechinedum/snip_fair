@@ -1,21 +1,29 @@
 import 'dart:async';
 
 import 'package:bloc/bloc.dart';
-import 'package:intl/intl.dart';
 import 'package:flutter/material.dart';
 import 'package:equatable/equatable.dart';
 import 'package:injectable/injectable.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:snip_fair/core/di/injector.dart';
 import 'package:snip_fair/core/network/api_result.dart';
+import 'package:snip_fair/core/services/app_refresh_bus.dart';
 import 'package:snip_fair/core/services/location_service.dart';
+import 'package:snip_fair/core/services/session_status_holder.dart';
 import 'package:snip_fair/core/utils/base/process_state.dart';
 import 'package:snip_fair/core/utils/peach_payment_log.dart';
 import 'package:snip_fair/core/services/peach_deposit_reconciler.dart';
 import 'package:snip_fair/core/domain/entities/tip/tip_response.dart';
+import 'package:snip_fair/core/utils/idempotency_key.dart';
+import 'package:snip_fair/features/appointments/lifecycle/cubit/appointment_lifecycle_cubit.dart'
+    show formatRescheduleDate, formatRescheduleTime;
+import 'package:snip_fair/features/appointments/update_create_appointment/data/booking_attempt.dart';
+import 'package:snip_fair/features/appointments/update_create_appointment/data/booking_attempt_store.dart';
 import 'package:snip_fair/features/appointments/update_create_appointment/data/card_tip_attempt_store.dart';
 import 'package:snip_fair/features/appointments/update_create_appointment/data/card_tip_recovery.dart';
+import 'package:snip_fair/core/data/models/server_error.dart';
 import 'package:snip_fair/core/errors/exception/remote_exception.dart';
+import 'package:snip_fair/core/errors/domain_error.dart';
 import 'package:snip_fair/core/utils/app_extensions.dart';
 import 'package:snip_fair/core/domain/entities/geo_place.dart';
 import 'package:snip_fair/core/data/repositories/appointment_repository.dart';
@@ -24,7 +32,6 @@ import 'package:snip_fair/core/domain/entities/checkout_payment/payment_reconcil
 import 'package:snip_fair/core/domain/entities/seller_details/seller_details.dart';
 import 'package:snip_fair/core/domain/entities/seller_portfolio_list/seller_portfolio.dart';
 import 'package:snip_fair/core/domain/entities/customer_appointment_list/customer_appointment.dart';
-import 'package:snip_fair/features/account/customer/profile_management/cubit/customer_profile_mgt_cubit.dart';
 
 part 'update_create_appointment_state.dart';
 
@@ -34,7 +41,19 @@ class UpdateCreateAppointmentCubit extends Cubit<UpdateCreateAppointmentState> {
     this._appointmentRepository, {
     CardTipRecovery? tipRecovery,
     @ignoreParam Future<LocationRefreshResult> Function()? refreshLocation,
+    AppRefreshBus? refreshBus,
+    @ignoreParam IdempotencyKeyGenerator? newIdempotencyKey,
+    @ignoreParam BookingAttemptStore? bookingAttempts,
+    @ignoreParam String? Function()? currentUserId,
+    @ignoreParam Object? Function()? currentSession,
   })  : _refreshLocation = refreshLocation ?? _refreshDeviceLocation,
+        _newIdempotencyKey = newIdempotencyKey ?? generateUuidV4,
+        _bookingAttempts = bookingAttempts ?? BookingAttemptStore.shared,
+        _currentUserId =
+            currentUserId ?? (() => registeredSessionStatus?.userId),
+        _currentSession =
+            currentSession ?? (() => registeredSessionStatus?.sessionEpoch),
+        _bus = refreshBus ?? registeredRefreshBus,
         _tipRecovery = tipRecovery ??
             CardTipRecovery(
               _appointmentRepository,
@@ -42,9 +61,45 @@ class UpdateCreateAppointmentCubit extends Cubit<UpdateCreateAppointmentState> {
             ),
         super(UpdateCreateAppointmentState.initial()) {
     _tipEvents = _tipRecovery.events.listen(_onTipRecoveryEvent);
+    // Route-scoped: while a booking is open, a push about it (status,
+    // safety, dispute) refreshes its status in place.
+    _refreshSub = _bus?.stream.listen((topic) {
+      final id = state.fetchAppointmentState.data?.id?.toString();
+      if (!isClosed && topic.concernsAppointment(id)) {
+        _statusRefresh.request();
+      }
+    });
+    _statusRefresh = CoalescedRefresh(() async {
+      final id = state.fetchAppointmentState.data?.id?.toString();
+      if (isClosed || id == null) return;
+      await refreshAppointmentStatus(id);
+    });
   }
 
   final AppointmentRepository _appointmentRepository;
+  final AppRefreshBus? _bus;
+  final IdempotencyKeyGenerator _newIdempotencyKey;
+
+  /// The booking the customer confirmed and its `Idempotency-Key`: reused
+  /// for resends of the same details, replaced when they change, dropped
+  /// after a definitive answer. See [BookingAttempt].
+  BookingAttempt? _bookingAttempt;
+
+  /// The signed-in customer's unresolved bookings, kept across app
+  /// restarts (secure storage), so a resend after a restart reuses the
+  /// key. Skipped when no user is signed in.
+  final BookingAttemptStore _bookingAttempts;
+  final String? Function() _currentUserId;
+
+  /// The sign-in session (changes on sign-out / sign-in / switch): an
+  /// answer that arrives under another session never settles an attempt.
+  final Object? Function() _currentSession;
+
+  /// The current booking attempt's key (tests).
+  @visibleForTesting
+  String? get bookingIdempotencyKey => _bookingAttempt?.idempotencyKey;
+  StreamSubscription<RefreshTopic>? _refreshSub;
+  late final CoalescedRefresh _statusRefresh;
 
   /// Sends the customer's current position, so the stylist's distance is
   /// measured from where they are now.
@@ -66,6 +121,8 @@ class UpdateCreateAppointmentCubit extends Cubit<UpdateCreateAppointmentState> {
   @override
   Future<void> close() async {
     await _tipEvents.cancel();
+    await _refreshSub?.cancel();
+    _statusRefresh.dispose();
     return super.close();
   }
 
@@ -80,8 +137,25 @@ class UpdateCreateAppointmentCubit extends Cubit<UpdateCreateAppointmentState> {
     if (portfolioId != null) {
       fetchPortfolioById(portfolioId);
       unawaited(_refreshDistance());
+      unawaited(_refreshIfBookingUnresolved(portfolioId));
     } else if (appointmentId != null) {
       fetchAppointmentById(appointmentId);
+    }
+  }
+
+  /// A booking of [portfolioId] sent before (maybe before an app restart)
+  /// whose answer never arrived may exist: the customer's appointments are
+  /// refreshed so it shows. Booking the same details again reuses its key
+  /// (see [_bookingAttemptFor]), so the server replays it.
+  Future<void> _refreshIfBookingUnresolved(String portfolioId) async {
+    final owner = _currentUserId();
+    if (owner == null) return;
+    final unresolved = await _bookingAttempts.hasUnresolved(
+      owner,
+      portfolioId: portfolioId,
+    );
+    if (unresolved && !isClosed) {
+      _bus?.publish(const RefreshTopic.appointments());
     }
   }
 
@@ -109,6 +183,24 @@ class UpdateCreateAppointmentCubit extends Cubit<UpdateCreateAppointmentState> {
     );
   }
 
+  /// Re-reads the open booking without touching what the customer is
+  /// editing (date, time, notes): only the appointment itself is replaced.
+  /// A failure keeps what is on screen.
+  Future<void> refreshAppointmentStatus(String appointmentId) async {
+    final response =
+        await _appointmentRepository.getCustomerAppointmentById(appointmentId);
+    if (isClosed) return;
+    response.when(
+      success: (data) {
+        if (state.fetchAppointmentState.data?.id?.toString() != appointmentId) {
+          return;
+        }
+        emit(state.copyWith(fetchAppointmentState: ProcessState.success(data)));
+      },
+      failure: (_) {},
+    );
+  }
+
   Future<void> fetchAppointmentById(
     String appointmentId, {
     bool silent = false,
@@ -130,16 +222,7 @@ class UpdateCreateAppointmentCubit extends Cubit<UpdateCreateAppointmentState> {
             fetchAppointmentState: ProcessState.success(data),
           ),
         );
-        if (data.createdAt != null) {
-          emit(state.copyWith(selectedDate: data.appointmentDateTime));
-        }
-        if (data.appointmentTime != null) {
-          final parsedTime = TimeOfDay(
-            hour: int.parse(data.appointmentTime!.split(':')[0]),
-            minute: int.parse(data.appointmentTime!.split(':')[1]),
-          );
-          emit(state.copyWith(selectedTime: parsedTime));
-        }
+        _applyBookedDateTime(data);
         onNotesChanged(data.extra?.toString() ?? '');
         fetchPortfolioById(
           data.portfolioId.toString(),
@@ -212,16 +295,54 @@ class UpdateCreateAppointmentCubit extends Cubit<UpdateCreateAppointmentState> {
     );
   }
 
-  void onSelectDate(DateTime date) {
-    if (state.fetchAppointmentState.hasSuccess) return;
+  /// Shows the booking's own date/time (after loading it, or when a
+  /// reschedule is abandoned).
+  void _applyBookedDateTime(CustomerAppointment data) {
+    if (data.createdAt != null) {
+      emit(state.copyWith(selectedDate: data.appointmentDateTime));
+    }
+    final time = parseAppointmentTime(data.appointmentTime);
+    if (time != null) emit(state.copyWith(selectedTime: time));
+  }
 
-    emit(state.copyWith(selectedDate: date));
+  void onSelectDate(DateTime date) {
+    if (state.fetchAppointmentState.hasSuccess && !state.isRescheduling) {
+      return;
+    }
+    // A different day has different slots: pick the time again.
+    emit(
+      state.isRescheduling
+          ? state.copyWith(
+              clearDateTime: true,
+              selectedDate: date,
+            )
+          : state.copyWith(selectedDate: date),
+    );
   }
 
   void onSelectTime(TimeOfDay time) {
-    if (state.fetchAppointmentState.hasSuccess) return;
+    if (state.fetchAppointmentState.hasSuccess && !state.isRescheduling) {
+      return;
+    }
 
     emit(state.copyWith(selectedTime: time));
+  }
+
+  /// Lifecycle `reschedule`: the customer picks a new date and time with the
+  /// booking pickers.
+  void startReschedule() {
+    if (!state.fetchAppointmentState.hasSuccess || state.isRescheduling) {
+      return;
+    }
+    emit(state.copyWith(isRescheduling: true, clearDateTime: true));
+  }
+
+  /// Leaves reschedule mode, showing the booking's date/time again.
+  void endReschedule() {
+    if (!state.isRescheduling) return;
+    emit(state.copyWith(isRescheduling: false));
+    final booking = state.fetchAppointmentState.data;
+    if (booking != null) _applyBookedDateTime(booking);
   }
 
   void onAddressChanged(String address) {
@@ -257,20 +378,47 @@ class UpdateCreateAppointmentCubit extends Cubit<UpdateCreateAppointmentState> {
     if (state.paymentMethod == 'card') {
       return initializeCardPayment();
     }
+    // One booking per tap: a second tap while the first is in flight would
+    // create (and pay for) a duplicate appointment.
+    if (state.updateOrCreateAppointmentState.isLoading) return;
     emit(
       state.copyWith(
         updateOrCreateAppointmentState: const ProcessState.loading(),
       ),
     );
-    final localizations = MaterialLocalizations.of(context);
-    final response = await _appointmentRepository.createAppointment(
-      portfolioId: state.fetchPortfolioState.data!.id!.toString(),
-      date: DateFormat('yyyy-MM-dd').format(state.selectedDate!),
-      time: localizations.formatTimeOfDay(state.selectedTime!),
-      note: state.notes,
-      address: state.address,
+    // A replay of the same key and details answers 201 with the original
+    // appointment (header `Idempotent-Replayed: true`): handled as success.
+    final outcome = await _sendBooking(
+      'wallet',
+      (attempt) => _appointmentRepository.createAppointment(
+        portfolioId: attempt.request.portfolioId,
+        date: attempt.request.date,
+        time: attempt.request.time,
+        note: attempt.request.note,
+        address: attempt.request.address,
+        idempotencyKey: attempt.idempotencyKey,
+      ),
     );
-    response.when(
+    if (isClosed) return;
+    final booked = outcome.booked;
+    if (booked != null) {
+      // The server already made this booking (its answer was lost): shown
+      // as made, nothing sent again.
+      final appointment = await _fullAppointment(booked.appointment!);
+      if (isClosed) return;
+      emit(
+        state.copyWith(
+          updateOrCreateAppointmentState: const ProcessState.success(true),
+          fetchAppointmentState: ProcessState.success(appointment),
+        ),
+      );
+      _bus?.publishAll(const [
+        RefreshTopic.appointments(),
+        RefreshTopic.wallet(),
+      ]);
+      return;
+    }
+    outcome.result!.when(
       success: (data) {
         emit(
           state.copyWith(
@@ -278,15 +426,242 @@ class UpdateCreateAppointmentCubit extends Cubit<UpdateCreateAppointmentState> {
             fetchAppointmentState: ProcessState.success(data),
           ),
         );
+        // A wallet booking moved money into escrow and added a booking.
+        _bus?.publishAll(const [
+          RefreshTopic.appointments(),
+          RefreshTopic.wallet(),
+        ]);
       },
       failure: (error) {
         emit(
           state.copyWith(
             updateOrCreateAppointmentState: ProcessState.error(error),
+            clearTime: isSlotRefusal(error),
           ),
         );
       },
     );
+  }
+
+  /// How long to wait before resending a booking whose first request (same
+  /// key) is still being processed (409 `IDEMPOTENCY_REQUEST_IN_PROGRESS`).
+  @visibleForTesting
+  static Duration bookingInProgressRetryGap = const Duration(milliseconds: 1500);
+
+  /// Resends after `IDEMPOTENCY_REQUEST_IN_PROGRESS`, at most.
+  static const bookingInProgressRetries = 3;
+
+  /// Sends the booking on screen with its attempt's key.
+  ///
+  /// An attempt sent before whose answer was never seen (this screen, an
+  /// app restart, or before a sign-out) is first reconciled with the server
+  /// ([_reconcileBeforeSend]); only `none` (or an in-flight card checkout
+  /// to resume) sends it again — with the SAME key. Then:
+  /// - `IDEMPOTENCY_REQUEST_IN_PROGRESS`: waits and resends with the SAME
+  ///   key (bounded), so the original request's answer is replayed;
+  /// - `IDEMPOTENCY_KEY_INVALID`: resends once with a new key (nothing was
+  ///   recorded);
+  /// then keeps or ends the attempt (see [_settleBookingAttempt]). An
+  /// answer that arrives after the session changed (sign-out, another
+  /// sign-in) settles nothing: the attempt stays stored for its customer
+  /// and is reconciled on their next sign-in.
+  Future<_BookingOutcome<T>> _sendBooking<T>(
+    String paymentMethod,
+    Future<ApiResult<T>> Function(BookingAttempt attempt) send,
+  ) async {
+    final owner = _currentUserId();
+    final session = _currentSession();
+    bool sessionGone() =>
+        _currentUserId() != owner || _currentSession() != session;
+    final (:attempt, :sentBefore) =
+        await _bookingAttemptFor(paymentMethod, owner);
+    if (sentBefore && owner != null) {
+      final reconciled = await _reconcileBeforeSend(attempt, sessionGone);
+      if (reconciled.blocked != null) {
+        return _BookingOutcome.result(
+          ApiResult<T>.failure(error: reconciled.blocked!),
+        );
+      }
+      final booked = reconciled.booked;
+      if (booked != null) {
+        if (!(paymentMethod == 'card' && booked.paymentPending)) {
+          // Booked (and, for a card, paid): the attempt is over.
+          if (identical(_bookingAttempt, attempt)) _bookingAttempt = null;
+          await _bookingAttempts.resolve(owner, attempt.idempotencyKey);
+          return _BookingOutcome.booked(booked);
+        }
+        // An unpaid card booking: the same key replays its checkout below.
+      }
+    }
+    var current = attempt;
+    var result = await send(current);
+    var waits = 0;
+    var renewedKey = false;
+    while (!isClosed && !sessionGone() && result is Failure<T>) {
+      final code = BookingAttempt.codeOf(result.error);
+      if (code == BookingAttempt.inProgressCode &&
+          waits < bookingInProgressRetries) {
+        waits++;
+        await Future<void>.delayed(bookingInProgressRetryGap);
+        if (isClosed || sessionGone()) break;
+        result = await send(current);
+      } else if (code == BookingAttempt.keyInvalidCode && !renewedKey) {
+        renewedKey = true;
+        _bookingAttempt = null;
+        if (owner != null) {
+          await _bookingAttempts.resolve(owner, current.idempotencyKey);
+        }
+        current = (await _bookingAttemptFor(paymentMethod, owner)).attempt;
+        result = await send(current);
+      } else {
+        break;
+      }
+    }
+    if (sessionGone()) {
+      // Not this session's answer to act on: the attempt stays stored for
+      // [owner] (saved before it was sent) and is reconciled when they sign
+      // in again.
+      if (identical(_bookingAttempt, current)) _bookingAttempt = null;
+      return const _BookingOutcome.result(
+        ApiResult.failure(error: RemoteException.cancellationError()),
+      );
+    }
+    await _settleBookingAttempt(current, result, owner);
+    return _BookingOutcome.result(result);
+  }
+
+  /// What the server knows of [attempt] (sent before, answer never seen):
+  /// - `booked` → that booking ([_Reconciled.booked]); nothing is sent;
+  /// - `in_progress` → asks again after [bookingInProgressRetryGap]
+  ///   (bounded), then stops with the attempt kept;
+  /// - `none` → the server holds no live booking for the key: the SAME key
+  ///   is sent (it books, once);
+  /// - no answer / any other failure → nothing is sent and the attempt is
+  ///   kept, so a later try reconciles again (never a new key). Only an
+  ///   older backend without the endpoint (404/405, no code) lets the same
+  ///   key be sent: the server's idempotency still replays it.
+  Future<_Reconciled> _reconcileBeforeSend(
+    BookingAttempt attempt,
+    bool Function() sessionGone,
+  ) async {
+    for (var asked = 0;; asked++) {
+      final status = await _appointmentRepository
+          .bookingAttemptStatus(attempt.idempotencyKey);
+      if (isClosed || sessionGone()) {
+        return const _Reconciled.blocked(RemoteException.cancellationError());
+      }
+      final next = status.when<_Reconciled?>(
+        success: (s) => switch (s.state) {
+          BookingAttemptState.none => const _Reconciled.send(),
+          BookingAttemptState.booked => _Reconciled.booked(s),
+          BookingAttemptState.inProgress => null,
+        },
+        failure: (error) => BookingAttemptStatus.endpointMissing(error)
+            ? const _Reconciled.send()
+            : _Reconciled.blocked(error),
+      );
+      if (next != null) return next;
+      if (asked >= bookingInProgressRetries) {
+        return const _Reconciled.blocked(_stillInProgress);
+      }
+      await Future<void>.delayed(bookingInProgressRetryGap);
+      if (isClosed || sessionGone()) {
+        return const _Reconciled.blocked(RemoteException.cancellationError());
+      }
+    }
+  }
+
+  static const _stillInProgress = RemoteException.serverError(
+    409,
+    ServerError(
+      message: 'Your booking is still being set up. Please check your '
+          'appointments before trying again.',
+    ),
+    code: BookingAttempt.inProgressCode,
+    responseBody: {'code': BookingAttempt.inProgressCode},
+  );
+
+  /// The full booking for a reconciled [minimal] one (stylist, portfolio),
+  /// or [minimal] itself when it cannot be fetched now.
+  Future<CustomerAppointment> _fullAppointment(
+    CustomerAppointment minimal,
+  ) async {
+    final full = await _appointmentRepository
+        .getCustomerAppointmentById(minimal.id.toString());
+    return full.when(success: (a) => a, failure: (_) => minimal);
+  }
+
+  /// The booking attempt for the details on screen: the current one (same
+  /// key) when nothing changed since the last send; else [owner]'s stored
+  /// unresolved attempt for the same details (sent before an app restart or
+  /// a sign-out, not older than [BookingAttemptStore.maxAge]); else a new
+  /// one. `sentBefore`: it was sent before without a definitive answer (so
+  /// it is reconciled before being sent again). It is stored BEFORE it is
+  /// sent, so a crash, a sign-out or a lost answer mid-request still leaves
+  /// its key. Date and time in the backend's formats (`Y-m-d`, `g:i A`),
+  /// independent of the device locale.
+  Future<({BookingAttempt attempt, bool sentBefore})> _bookingAttemptFor(
+    String paymentMethod,
+    String? owner,
+  ) async {
+    final request = BookingRequest(
+      portfolioId: state.fetchPortfolioState.data!.id!.toString(),
+      date: formatRescheduleDate(state.selectedDate!),
+      time: formatRescheduleTime(state.selectedTime!),
+      paymentMethod: paymentMethod,
+      note: state.notes,
+      address: state.address,
+    );
+    final current = _bookingAttempt;
+    if (current != null && current.request == request) {
+      return (attempt: current, sentBefore: true);
+    }
+    final storedKey =
+        owner == null ? null : await _bookingAttempts.keyFor(owner, request);
+    final attempt = _bookingAttempt = BookingAttempt.forRequest(
+      null,
+      request,
+      newKey: () => storedKey ?? _newIdempotencyKey(),
+    );
+    if (owner != null) await _bookingAttempts.remember(owner, attempt);
+    return (attempt: attempt, sentBefore: storedKey != null);
+  }
+
+  /// Keeps the key only while the outcome of [attempt] is unknown (so a
+  /// resend, even after a restart or a sign-out, reconciles and replays
+  /// it); a definitive answer (a booking, a replay of it, a refusal that
+  /// recorded nothing) ends the attempt, in memory and on the device.
+  Future<void> _settleBookingAttempt(
+    BookingAttempt attempt,
+    ApiResult<Object?> result,
+    String? owner,
+  ) async {
+    final keep = result.when(
+      success: (_) => false,
+      failure: BookingAttempt.keepKeyAfter,
+    );
+    if (keep) return;
+    if (identical(_bookingAttempt, attempt)) _bookingAttempt = null;
+    if (owner != null) {
+      await _bookingAttempts.resolve(owner, attempt.idempotencyKey);
+    }
+  }
+
+  /// The server refused the chosen time: `SLOT_UNAVAILABLE` (422, reason
+  /// `in_past` / `outside_schedule` / `conflict`), a validation error on
+  /// the date/time, or a code-less 409. The time is cleared so the customer
+  /// picks another; the server's message is shown.
+  @visibleForTesting
+  static bool isSlotRefusal(RemoteException error) {
+    final code = BookingAttempt.codeOf(error);
+    if (code == 'SLOT_UNAVAILABLE') return true;
+    final status = error.statusCode;
+    if (status == 409) return code == null;
+    if (status != 422 || code != null) return false;
+    final errors = error.responseBody?['errors'];
+    return errors is Map &&
+        (errors.containsKey('selected_time') ||
+            errors.containsKey('selected_date'));
   }
 
   Future<void> initializeCardPayment() async {
@@ -302,17 +677,47 @@ class UpdateCreateAppointmentCubit extends Cubit<UpdateCreateAppointmentState> {
     if (retryId != null) {
       peachLog('Retrying card payment for appointment=$retryId');
     }
-    final localizations = MaterialLocalizations.of(context);
-    final response = retryId != null
-        ? await _appointmentRepository.retryAppointmentCardPayment(retryId)
-        : await _appointmentRepository.createAppointmentWithCard(
-            portfolioId: state.fetchPortfolioState.data!.id!.toString(),
-            date: DateFormat('yyyy-MM-dd').format(state.selectedDate!),
-            time: localizations.formatTimeOfDay(state.selectedTime!),
-            note: state.notes,
-            address: state.address,
+    // A replay of the same key and details returns the original checkout
+    // (same redirectUrl / checkoutId), so it is opened as usual.
+    final isNewBooking = retryId == null;
+    final outcome = isNewBooking
+        ? await _sendBooking(
+            'card',
+            (attempt) => _appointmentRepository.createAppointmentWithCard(
+              portfolioId: attempt.request.portfolioId,
+              date: attempt.request.date,
+              time: attempt.request.time,
+              note: attempt.request.note,
+              address: attempt.request.address,
+              idempotencyKey: attempt.idempotencyKey,
+            ),
+          )
+        : _BookingOutcome<CheckoutPaymentData>.result(
+            await _appointmentRepository.retryAppointmentCardPayment(retryId),
           );
-    response.when(
+    if (isClosed) return;
+    final booked = outcome.booked;
+    if (booked != null) {
+      // The server already made (and was paid for) this booking; its answer
+      // was lost. Nothing is sent again.
+      peachLog('Booking reconciled: appointment=${booked.appointment!.id}');
+      emit(
+        state.copyWith(
+          cardPaymentPhase: CardPaymentPhase.successful,
+          cardCheckoutState: const ProcessState.init(null),
+        ),
+      );
+      await fetchAppointmentById(
+        booked.appointment!.id.toString(),
+        silent: true,
+      );
+      _bus?.publishAll(const [
+        RefreshTopic.appointments(),
+        RefreshTopic.wallet(),
+      ]);
+      return;
+    }
+    outcome.result!.when(
       success: (paymentData) {
         if (!paymentData.canOpenCheckout) {
           peachLog(
@@ -359,6 +764,7 @@ class UpdateCreateAppointmentCubit extends Cubit<UpdateCreateAppointmentState> {
             cardPaymentPhase: CardPaymentPhase.failed,
             cardCheckoutState: ProcessState.error(error),
             clearRetryAppointmentId: bookingClosed,
+            clearTime: isNewBooking && isSlotRefusal(error),
           ),
         );
       },
@@ -568,9 +974,12 @@ class UpdateCreateAppointmentCubit extends Cubit<UpdateCreateAppointmentState> {
   /// touch Peach settlement.
   void _refreshWalletAfterCardSettlement() {
     peachLog('Refreshing customer wallet + transactions after settlement');
-    getIt<CustomerProfileMgtCubit>()
-      ..getWallet(true)
-      ..getWalletTransactions();
+    // Published to the live (app-wide) CustomerProfileMgtCubit;
+    // `getIt<CustomerProfileMgtCubit>()` would refresh a throwaway copy.
+    _bus?.publishAll(const [
+      RefreshTopic.wallet(),
+      RefreshTopic.appointments(),
+    ]);
   }
 
   /// What the customer is told after a card payment check.
@@ -635,6 +1044,9 @@ class UpdateCreateAppointmentCubit extends Cubit<UpdateCreateAppointmentState> {
   }
 
   Future<void> cancelAppointment() async {
+    if (state.cancelBookingState.isLoading) return;
+    final booking = state.fetchAppointmentState.data;
+    if (booking?.id == null) return;
     emit(state.copyWith(cancelBookingState: const ProcessState.loading()));
     final response = await _appointmentRepository.updateCustomerAppointment(
       state.fetchAppointmentState.data!.id!.toString(),
@@ -643,19 +1055,45 @@ class UpdateCreateAppointmentCubit extends Cubit<UpdateCreateAppointmentState> {
 
     response.when(
       success: (data) {
-        emit(
-          state.copyWith(
-            cancelBookingState: const ProcessState.success(true),
-          ),
-        );
+        // The screen may be gone; the refresh below still runs.
+        if (!isClosed) {
+          emit(
+            state.copyWith(
+              cancelBookingState: const ProcessState.success(true),
+            ),
+          );
+        }
+        // A cancellation may refund the wallet and changes the lists.
+        _bus?.publishAll([
+          const RefreshTopic.wallet(),
+          RefreshTopic.appointments(booking!.id.toString()),
+          const RefreshTopic.dashboard(),
+        ]);
       },
       failure: (error) {
+        if (isClosed) return;
         emit(state.copyWith(cancelBookingState: ProcessState.error(error)));
+        // APPOINTMENT_STARTED / SAFETY_HOLD / a stale state: show the
+        // booking as it really is now.
+        if (DomainError.from(error).shouldRefresh) {
+          refreshAppointmentStatus(booking!.id.toString());
+        }
       },
     );
   }
 
+  /// This appointment changed (by this user): its lists, its detail and,
+  /// when asked, the dashboard refetch. The open screen refreshes itself.
+  void _publishAppointmentChanged({bool dashboard = false}) {
+    final id = state.fetchAppointmentState.data?.id?.toString();
+    _bus?.publishAll([
+      RefreshTopic.appointments(id),
+      if (dashboard) const RefreshTopic.dashboard(),
+    ]);
+  }
+
   Future<void> rescheduleAppointment() async {
+    if (state.rescheduleBookingState.isLoading) return;
     emit(state.copyWith(rescheduleBookingState: const ProcessState.loading()));
     final response = await _appointmentRepository.updateCustomerAppointment(
       state.fetchAppointmentState.data!.id!.toString(),
@@ -664,13 +1102,17 @@ class UpdateCreateAppointmentCubit extends Cubit<UpdateCreateAppointmentState> {
 
     response.when(
       success: (data) {
-        emit(
-          state.copyWith(
-            rescheduleBookingState: const ProcessState.success(true),
-          ),
-        );
+        if (!isClosed) {
+          emit(
+            state.copyWith(
+              rescheduleBookingState: const ProcessState.success(true),
+            ),
+          );
+        }
+        _publishAppointmentChanged();
       },
       failure: (error) {
+        if (isClosed) return;
         emit(state.copyWith(rescheduleBookingState: ProcessState.error(error)));
       },
     );
@@ -689,7 +1131,10 @@ class UpdateCreateAppointmentCubit extends Cubit<UpdateCreateAppointmentState> {
         Fluttertoast.showToast(msg: 'Review submitted');
       },
       failure: (error) {
-        Fluttertoast.showToast(msg: 'Failed to submit review');
+        Fluttertoast.showToast(
+          msg: DomainError.from(error, fallback: 'Failed to submit review')
+              .message,
+        );
       },
     );
   }
@@ -706,9 +1151,14 @@ class UpdateCreateAppointmentCubit extends Cubit<UpdateCreateAppointmentState> {
     response.when(
       success: (data) {
         Fluttertoast.showToast(msg: 'Dispute submitted');
+        // The booking is now under dispute (escalated): lists and dashboard.
+        _publishAppointmentChanged(dashboard: true);
       },
       failure: (error) {
-        Fluttertoast.showToast(msg: 'Failed to submit dispute');
+        Fluttertoast.showToast(
+          msg: DomainError.from(error, fallback: 'Failed to submit dispute')
+              .message,
+        );
       },
     );
   }
@@ -1164,4 +1614,43 @@ enum TipStartResult {
   unresolved,
   busy,
   failed,
+}
+
+/// `appointment_time` as a [TimeOfDay]: "14:30", "14:30:00" or "2:30 PM".
+/// Null when it cannot be read (never throws).
+TimeOfDay? parseAppointmentTime(String? raw) {
+  final value = raw?.trim() ?? '';
+  final match = RegExp(r'^(\d{1,2}):(\d{2})').firstMatch(value);
+  if (match == null) return null;
+  var hour = int.parse(match.group(1)!);
+  final minute = int.parse(match.group(2)!);
+  final upper = value.toUpperCase();
+  if (upper.endsWith('PM') && hour < 12) hour += 12;
+  if (upper.endsWith('AM') && hour == 12) hour = 0;
+  if (hour > 23 || minute > 59) return null;
+  return TimeOfDay(hour: hour, minute: minute);
+}
+
+/// What [UpdateCreateAppointmentCubit._sendBooking] ended with: the answer
+/// to the booking request, or (reconciled before sending) the booking the
+/// server had already made for the attempt's key.
+class _BookingOutcome<T> {
+  const _BookingOutcome.result(ApiResult<T> this.result) : booked = null;
+  const _BookingOutcome.booked(BookingAttemptStatus this.booked)
+      : result = null;
+
+  final ApiResult<T>? result;
+  final BookingAttemptStatus? booked;
+}
+
+/// The reconciliation of an attempt before it is sent again.
+class _Reconciled {
+  const _Reconciled.send()
+      : booked = null,
+        blocked = null;
+  const _Reconciled.booked(BookingAttemptStatus this.booked) : blocked = null;
+  const _Reconciled.blocked(RemoteException this.blocked) : booked = null;
+
+  final BookingAttemptStatus? booked;
+  final RemoteException? blocked;
 }

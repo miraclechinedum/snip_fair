@@ -113,3 +113,8 @@ app.*.map.json
 !.idea/dictionaries/
 !.idea/runConfigurations/
 AuthKey_AT3HTP4SS9.p8
+
+# Veris license keys for --dart-define-from-file (never commit):
+# veris.local.json (sandbox / development), veris.production.local.json (live)
+veris.local.json
+veris.*.local.json

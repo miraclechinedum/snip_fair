@@ -120,6 +120,7 @@ class UpdateCreateAppointmentState extends Equatable {
         retryAppointmentId: null,
         addressPlace: null,
         tipPayment: TipPaymentProgress(),
+        isRescheduling: false,
       );
 
   const UpdateCreateAppointmentState._({
@@ -141,6 +142,7 @@ class UpdateCreateAppointmentState extends Equatable {
     required this.retryAppointmentId,
     required this.addressPlace,
     required this.tipPayment,
+    required this.isRescheduling,
   });
 
   final ProcessState<SellerPortfolio> fetchPortfolioState;
@@ -170,6 +172,15 @@ class UpdateCreateAppointmentState extends Equatable {
 
   /// Tipping the stylist on this booking.
   final TipPaymentProgress tipPayment;
+
+  /// The customer is choosing a new date/time for an existing booking
+  /// (lifecycle `reschedule` action); the booking date/time pickers are
+  /// shown and editable.
+  final bool isRescheduling;
+
+  /// A new date and time are picked for the reschedule request.
+  bool get canSendReschedule =>
+      isRescheduling && selectedDate != null && selectedTime != null;
 
   CheckoutPaymentData? get activeCardCheckout => cardCheckoutState.data;
   /// A card checkout whose outcome is not known yet. A new card checkout
@@ -210,6 +221,7 @@ class UpdateCreateAppointmentState extends Equatable {
         retryAppointmentId,
         addressPlace,
         tipPayment,
+        isRescheduling,
       ];
 
   UpdateCreateAppointmentState copyWith({
@@ -233,6 +245,9 @@ class UpdateCreateAppointmentState extends Equatable {
     GeoPlace? addressPlace,
     bool clearAddress = false,
     TipPaymentProgress? tipPayment,
+    bool? isRescheduling,
+    bool clearDateTime = false,
+    bool clearTime = false,
   }) =>
       UpdateCreateAppointmentState._(
         fetchPortfolioState: fetchPortfolioState ?? this.fetchPortfolioState,
@@ -240,8 +255,13 @@ class UpdateCreateAppointmentState extends Equatable {
             fetchAppointmentState ?? this.fetchAppointmentState,
         updateOrCreateAppointmentState: updateOrCreateAppointmentState ??
             this.updateOrCreateAppointmentState,
-        selectedDate: selectedDate ?? this.selectedDate,
-        selectedTime: selectedTime ?? this.selectedTime,
+        selectedDate:
+            clearDateTime ? selectedDate : selectedDate ?? this.selectedDate,
+        selectedTime: clearDateTime
+            ? selectedTime
+            : clearTime
+                ? null
+                : selectedTime ?? this.selectedTime,
         address: clearAddress ? null : address ?? this.address,
         notes: notes ?? this.notes,
         fetchSellerDetailsState:
@@ -262,5 +282,6 @@ class UpdateCreateAppointmentState extends Equatable {
             ? null
             : addressPlace ?? this.addressPlace,
         tipPayment: tipPayment ?? this.tipPayment,
+        isRescheduling: isRescheduling ?? this.isRescheduling,
       );
 }

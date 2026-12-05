@@ -102,7 +102,11 @@ android {
 
     buildTypes {
         release {
-            signingConfig signingConfigs.release.storeFile != null ? signingConfigs.release : signingConfigs.debug
+            // Never the debug key: a release build without the upload
+            // keystore stops with an error (see the check after this block).
+            if (signingConfigs.release.storeFile != null) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android.txt')
         }
@@ -114,6 +118,38 @@ android {
 
 flutter {
     source '../..'
+}
+
+// A release build must be signed with the upload key from key.properties (or
+// the ANDROID_KEYSTORE_* environment variables). Without it, stop instead of
+// producing an unsigned or debug-signed package. Checked only when a release
+// task is about to run, so debug builds, IDE sync and other tasks never need
+// the keystore.
+gradle.taskGraph.whenReady { graph ->
+    def releaseTasks = graph.allTasks.findAll {
+        it.project == project && it.name ==~ /^(assemble|bundle|package|install)\w*Release$/
+    }
+    if (releaseTasks.isEmpty()) return
+    def release = android.signingConfigs.release
+    def missing = []
+    if (release.storeFile == null) {
+        missing << 'storeFile'
+    } else if (!release.storeFile.exists()) {
+        missing << 'storeFile (the keystore file does not exist)'
+    }
+    if (!release.storePassword) missing << 'storePassword'
+    if (!release.keyAlias) missing << 'keyAlias'
+    if (!release.keyPassword) missing << 'keyPassword'
+    if (!missing.isEmpty()) {
+        throw new GradleException(
+            "Release signing is not configured (${releaseTasks*.name.join(', ')}): " +
+            "missing ${missing.join(', ')}. Provide android/key.properties " +
+            "(storeFile, storePassword, keyAlias, keyPassword) or set " +
+            "ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEYSTORE_ALIAS " +
+            "and ANDROID_KEYSTORE_PRIVATE_KEY_PASSWORD. Release builds are never " +
+            "signed with the debug key."
+        )
+    }
 }
 
 // Firebase has no Android app registered for com.snipfair.app.dev yet, so the

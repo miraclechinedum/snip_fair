@@ -42,6 +42,7 @@ Customer _$CustomerFromJson(Map<String, dynamic> json) => Customer(
           : LocationService.fromJson(
               json['location_service'] as Map<String, dynamic>),
       stylistProfile: json['stylist_profile'],
+      identityVerified: parseFlexibleBool(json['identity_verified']),
     );
 
 Map<String, dynamic> _$CustomerToJson(Customer instance) => <String, dynamic>{
@@ -71,4 +72,5 @@ Map<String, dynamic> _$CustomerToJson(Customer instance) => <String, dynamic>{
       'plan': instance.plan,
       'location_service': instance.locationService,
       'stylist_profile': instance.stylistProfile,
+      'identity_verified': instance.identityVerified,
     };

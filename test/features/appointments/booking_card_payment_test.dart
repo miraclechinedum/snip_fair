@@ -48,6 +48,7 @@ void main() {
         time: any(named: 'time'),
         note: any(named: 'note'),
         address: any(named: 'address'),
+        idempotencyKey: any(named: 'idempotencyKey'),
       ),
     ).thenAnswer((_) async => const ApiResult.success(data: _checkout));
   });
@@ -66,6 +67,7 @@ void main() {
           time: any(named: 'time'),
           note: any(named: 'note'),
           address: any(named: 'address'),
+          idempotencyKey: any(named: 'idempotencyKey'),
         ),
       ).callCount;
 

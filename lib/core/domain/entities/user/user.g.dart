@@ -43,6 +43,10 @@ _User _$UserFromJson(Map<String, dynamic> json) => _User(
           ? null
           : StylistProfile.fromJson(
               json['stylist_profile'] as Map<String, dynamic>),
+      identityStatus: json['identity_status'] as String?,
+      identityVerifiedAt: json['identity_verified_at'] == null
+          ? null
+          : DateTime.parse(json['identity_verified_at'] as String),
     );
 
 Map<String, dynamic> _$UserToJson(_User instance) => <String, dynamic>{
@@ -71,4 +75,6 @@ Map<String, dynamic> _$UserToJson(_User instance) => <String, dynamic>{
       'availability': instance.availability,
       'plan': instance.plan,
       'stylist_profile': instance.stylistProfile,
+      'identity_status': instance.identityStatus,
+      'identity_verified_at': instance.identityVerifiedAt?.toIso8601String(),
     };

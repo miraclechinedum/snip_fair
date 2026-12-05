@@ -7,6 +7,11 @@ enum AuthStatus {
   unAuthenticated,
   authenticated,
   guest,
+
+  /// A stored session could not be loaded (no connection, timeout, server
+  /// error). The token and session are kept; the app shows a connection
+  /// error with Retry. Not signed out, and not signed in either.
+  connectionError,
 }
 
 class AppState extends Equatable {
@@ -34,6 +39,15 @@ class AppState extends Equatable {
       : this._(
           status: AuthStatus.authenticated,
           user: user,
+          platformSettings: settings,
+        );
+
+  /// The stored session could not be checked; see
+  /// [AuthStatus.connectionError].
+  const AppState.connectionError([User? user, PlatformSettings? settings])
+      : this._(
+          status: AuthStatus.connectionError,
+          user: user ?? const User(),
           platformSettings: settings,
         );
 

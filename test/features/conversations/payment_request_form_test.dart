@@ -60,7 +60,7 @@ void _stubCreate(_MockProfileRepository repo) {
       data: PaymentRequest(id: 1, conversationId: 7),
     ),
   );
-  when(() => repo.getChatMessages(any())).thenAnswer(
+  when(() => repo.getChatMessages(any(), afterId: any(named: 'afterId'))).thenAnswer(
     (_) async => ApiResult.success(data: ChatMessageList(data: const [])),
   );
 }

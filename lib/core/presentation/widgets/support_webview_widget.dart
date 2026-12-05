@@ -1,23 +1,33 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image/image.dart' as image;
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:snip_fair/core/di/injector.dart';
+import 'package:snip_fair/core/services/web_session_service.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:snip_fair/core/presentation/widgets/custom_appbar.dart';
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
+/// Shows a page of the Snipfair website (support, disputes) signed in.
+///
+/// The URL carries a one-time `session_code` from
+/// `POST /user/web-session-code` — never the API token (except against an
+/// older backend without that endpoint, see [WebSessionService]). Navigation
+/// is limited to the website's own host(s); other links open outside the
+/// app, so the page's JavaScript only ever runs for Snipfair pages.
 class SupportWebViewWidget extends StatefulWidget {
   const SupportWebViewWidget({
-    required this.supportUrl,
-    required this.authToken,
+    required this.webPath,
     this.title = 'Support',
     super.key,
   });
 
-  final String supportUrl;
-  final String authToken;
+  /// Path on the website, e.g. `support` or `disputes`.
+  final String webPath;
   final String title;
 
   @override
@@ -25,8 +35,9 @@ class SupportWebViewWidget extends StatefulWidget {
 }
 
 class _SupportWebViewWidgetState extends State<SupportWebViewWidget> {
-  late final WebViewController _controller;
+  WebViewController? _controller;
   bool _isLoading = true;
+  bool _failed = false;
 
   @override
   void initState() {
@@ -35,6 +46,22 @@ class _SupportWebViewWidgetState extends State<SupportWebViewWidget> {
   }
 
   Future<void> _initializeWebView() async {
+    setState(() {
+      _isLoading = true;
+      _failed = false;
+    });
+    final service = getIt<WebSessionService>();
+    final url = await service.authenticatedUrl(widget.webPath);
+    if (!mounted) return;
+    if (url == null) {
+      setState(() {
+        _isLoading = false;
+        _failed = true;
+      });
+      return;
+    }
+    final webBase = service.webBase;
+
     // Create controller with platform-specific parameters
     late final PlatformWebViewControllerCreationParams params;
     if (WebViewPlatform.instance is WebKitWebViewPlatform) {
@@ -46,31 +73,48 @@ class _SupportWebViewWidgetState extends State<SupportWebViewWidget> {
       params = const PlatformWebViewControllerCreationParams();
     }
 
-    _controller = WebViewController.fromPlatformCreationParams(params)
+    final controller = WebViewController.fromPlatformCreationParams(params)
+      // The website needs JavaScript; it only runs for allow-listed hosts.
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(
         NavigationDelegate(
-          onPageStarted: (_) => setState(() => _isLoading = true),
-          onPageFinished: (_) async {
-            setState(() => _isLoading = false);
+          onNavigationRequest: (request) {
+            if (isAllowedWebViewNavigation(request.url, webBase)) {
+              return NavigationDecision.navigate;
+            }
+            final external = Uri.tryParse(request.url);
+            if (external != null &&
+                (external.scheme == 'https' ||
+                    external.scheme == 'mailto' ||
+                    external.scheme == 'tel')) {
+              unawaited(
+                launchUrl(external, mode: LaunchMode.externalApplication),
+              );
+            }
+            return NavigationDecision.prevent;
+          },
+          onPageStarted: (_) {
+            if (mounted) setState(() => _isLoading = true);
+          },
+          onPageFinished: (_) {
+            if (mounted) setState(() => _isLoading = false);
           },
         ),
       );
     // Enable file picking on Android
-    if (_controller.platform is AndroidWebViewController) {
-      final androidController = _controller.platform as AndroidWebViewController
-        ..setOnShowFileSelector(_androidFilePicker);
+    if (controller.platform is AndroidWebViewController) {
+      (controller.platform as AndroidWebViewController)
+          .setOnShowFileSelector(_androidFilePicker);
     }
+    setState(() => _controller = controller);
 
-    // Load the page - cookies will be sent automatically
-    await _controller.loadRequest(
-      Uri.parse('${widget.supportUrl}?auth_token=${widget.authToken}'),
-    );
+    // The session code is single-use; the website sets its own cookie.
+    await controller.loadRequest(url);
   }
 
   /// Execute custom JavaScript with query selectors
   Future<void> _executeCustomScripts() async {
-    await _controller.runJavaScript('''
+    await _controller?.runJavaScript('''
       const main = document.querySelector('main');
       if (main) {
         // Clone main element
@@ -123,7 +167,28 @@ class _SupportWebViewWidgetState extends State<SupportWebViewWidget> {
       ),
       body: Stack(
         children: [
-          WebViewWidget(controller: _controller),
+          if (_controller != null) WebViewWidget(controller: _controller!),
+          if (_failed)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      "We couldn't open this page. Please check your "
+                      'connection and try again.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 12),
+                    TextButton(
+                      onPressed: _initializeWebView,
+                      child: const Text('Try again'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           if (_isLoading) const Center(child: CircularProgressIndicator()),
         ],
       ),

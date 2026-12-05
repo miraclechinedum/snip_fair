@@ -19,7 +19,9 @@ class DisputesScreen extends StatelessWidget implements AutoRouteWrapper {
       ),
       body: BlocBuilder<DisputesCubit, DisputesState>(
         builder: (context, state) {
-          if (state.isLoading) {
+          // A refresh keeps the rows on screen; the spinner is for the
+          // first load only.
+          if (state.isLoading && state.disputes.isEmpty) {
             return const Center(
               child: CircularProgressIndicator(),
             );

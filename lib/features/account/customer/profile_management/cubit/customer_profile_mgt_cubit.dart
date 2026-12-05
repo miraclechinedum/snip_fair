@@ -1,9 +1,9 @@
+import 'package:snip_fair/core/errors/domain_error.dart';
 import 'dart:async';
 
 import 'package:bloc/bloc.dart';
 import 'package:equatable/equatable.dart';
 import 'package:fluttertoast/fluttertoast.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:injectable/injectable.dart';
 import 'package:snip_fair/core/data/repositories/profile_repository.dart';
 import 'package:snip_fair/core/domain/entities/customer_profile_details/customer_profile_details.dart';
@@ -16,17 +16,71 @@ import 'package:snip_fair/core/network/api_result.dart';
 import 'package:snip_fair/core/utils/base/process_state.dart';
 import 'package:snip_fair/core/utils/pagination_data.dart';
 import 'package:snip_fair/core/utils/peach_payment_log.dart';
+import 'package:snip_fair/core/utils/profile_photo_picker.dart';
 import 'package:snip_fair/core/services/peach_deposit_reconciler.dart';
+import 'package:snip_fair/core/services/app_refresh_bus.dart';
+import 'package:snip_fair/core/services/session_status_holder.dart';
 import 'package:flutter/foundation.dart';
 
 part 'customer_profile_mgt_state.dart';
 
 @Injectable()
 class CustomerProfileMgtCubit extends Cubit<CustomerProfileMgtState> {
-  CustomerProfileMgtCubit(this._profileRepository)
-      : super(const CustomerProfileMgtState.initial());
+  CustomerProfileMgtCubit(
+    this._profileRepository, {
+    AppRefreshBus? refreshBus,
+    SessionStatusHolder? sessionStatus,
+  })  : _sessionStatus = sessionStatus,
+        super(const CustomerProfileMgtState.initial()) {
+    _walletRefresh = CoalescedRefresh(() async {
+      if (!_mayRefresh) return;
+      await Future.wait([getWallet(true), getWalletTransactions()]);
+    });
+    _profileRefresh = CoalescedRefresh(() async {
+      if (!_mayRefresh) return;
+      await getProfileDetails(true);
+    });
+    _statsRefresh = CoalescedRefresh(() async {
+      if (!_mayRefresh) return;
+      await getStats();
+    });
+    _refreshSub = (refreshBus ?? registeredRefreshBus)?.stream.listen((topic) {
+      switch (topic.kind) {
+        case RefreshKind.wallet:
+          _walletRefresh.request();
+        case RefreshKind.profile:
+          _profileRefresh.request();
+        case RefreshKind.dashboard:
+          _statsRefresh.request();
+        // ignore: no_default_cases
+        default:
+          break;
+      }
+    });
+  }
 
   final ProfileRepository _profileRepository;
+  final SessionStatusHolder? _sessionStatus;
+  late final CoalescedRefresh _walletRefresh;
+  late final CoalescedRefresh _profileRefresh;
+  late final CoalescedRefresh _statsRefresh;
+  StreamSubscription<RefreshTopic>? _refreshSub;
+
+  /// Customer data only, and never after close.
+  bool get _mayRefresh {
+    if (isClosed) return false;
+    final session = _sessionStatus ?? registeredSessionStatus;
+    return session == null || session.isCustomer;
+  }
+
+  @override
+  Future<void> close() async {
+    await _refreshSub?.cancel();
+    _walletRefresh.dispose();
+    _profileRefresh.dispose();
+    _statsRefresh.dispose();
+    return super.close();
+  }
 
   Future<void> getProfileDetails([bool silent = false]) async {
     if (!silent) {
@@ -48,7 +102,10 @@ class CustomerProfileMgtCubit extends Cubit<CustomerProfileMgtState> {
   }
 
   Future<void> getStats() async {
-    emit(state.copyWith(customerStats: const ProcessState.loading()));
+    // A refresh keeps the figures on screen (no blank "....." and no false
+    // "R0" if it fails): loading and error carry the previous data.
+    final previous = state.customerStats.data;
+    emit(state.copyWith(customerStats: ProcessState.loading(previous)));
 
     final result = await _profileRepository.getCustomerStats();
     await result.when(
@@ -58,7 +115,7 @@ class CustomerProfileMgtCubit extends Cubit<CustomerProfileMgtState> {
         );
       },
       failure: (error) {
-        emit(state.copyWith(customerStats: ProcessState.error(error)));
+        emit(state.copyWith(customerStats: ProcessState.error(error, previous)));
       },
     );
   }
@@ -84,7 +141,12 @@ class CustomerProfileMgtCubit extends Cubit<CustomerProfileMgtState> {
 
   Future<void> getWalletTransactions({bool loadMore = false}) async {
     if (!loadMore) {
-      emit(state.copyWith(transactionsState: const ProcessState.loading()));
+      // Keep the rows while refreshing (wallet pushes refresh this list).
+      emit(
+        state.copyWith(
+          transactionsState: ProcessState.loading(state.transactionsState.data),
+        ),
+      );
     } else {
       // When loading more, set loadingMore flag
       emit(
@@ -269,7 +331,7 @@ class CustomerProfileMgtCubit extends Cubit<CustomerProfileMgtState> {
         emit(
           state.copyWith(
             updateAvatarState: ProcessState.error(
-              error.errorResponse?.message ?? 'Upload failed',
+              DomainError.from(error, fallback: 'Upload failed').message,
             ),
           ),
         );
@@ -277,10 +339,7 @@ class CustomerProfileMgtCubit extends Cubit<CustomerProfileMgtState> {
     );
   }
 
-  Future<String?> _pickImage() async {
-    final result = await ImagePicker().pickImage(source: ImageSource.gallery);
-    return result?.path;
-  }
+  Future<String?> _pickImage() => pickProfilePhoto();
 
   /// Sends a request to close the account and erase personal data (never a deletion).
   Future<void> requestAccountClosure() async {

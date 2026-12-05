@@ -563,7 +563,6 @@ class FilterSheet extends StatelessWidget {
                           setModalState(() {
                             selectedSort = v!;
                           });
-                          print('CHanges $selectedSort');
                         },
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,

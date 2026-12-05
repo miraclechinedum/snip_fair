@@ -12,6 +12,7 @@ import 'package:snip_fair/core/domain/entities/chat_conversations_list/recipient
 import 'package:snip_fair/features/conversations/conversation/widgets/chat_input_field.dart';
 import 'package:snip_fair/features/conversations/conversation/widgets/chat_message_bubble.dart';
 import 'package:snip_fair/features/conversations/conversation/widgets/payment_request_form_bottom_sheet.dart';
+import 'package:snip_fair/features/safety/widgets/safety_user_actions.dart';
 
 @RoutePage()
 class ConvesationChatScreen extends StatefulWidget {
@@ -34,6 +35,9 @@ class ConvesationChatScreen extends StatefulWidget {
 
 class _ConvesationChatScreenState extends State<ConvesationChatScreen> {
   final _scrollController = ScrollController();
+
+  /// The app-wide cubit, captured so `dispose` never reads the context.
+  late final ConversationsCubit _conversationsCubit;
   String? _currentUserId;
 
   /// Draft text loaded from `ChatDraftService` on init; passed as
@@ -46,6 +50,7 @@ class _ConvesationChatScreenState extends State<ConvesationChatScreen> {
   @override
   void initState() {
     super.initState();
+    _conversationsCubit = context.read<ConversationsCubit>();
     _loadMessages();
     _currentUserId = widget.currentUserId;
     _initialDraft = ChatDraftService.instance.get(
@@ -56,6 +61,9 @@ class _ConvesationChatScreenState extends State<ConvesationChatScreen> {
 
   @override
   void dispose() {
+    // Stops this thread's message poll; a chat underneath (if any) becomes
+    // the active conversation again.
+    _conversationsCubit.closeConversation(widget.conversationId);
     _draftDebounce?.cancel();
     _scrollController.dispose();
     super.dispose();
@@ -76,8 +84,11 @@ class _ConvesationChatScreenState extends State<ConvesationChatScreen> {
   }
 
   Future<void> _loadMessages() async {
-    final conversationsCubit = context.read<ConversationsCubit>();
-    await conversationsCubit.fetchChatMessages(widget.conversationId);
+    final conversationsCubit = _conversationsCubit;
+    // Activates this conversation, performs the single initial fetch and
+    // starts the 10 s message poll (paused in the background by MainScreen).
+    await conversationsCubit.openConversation(widget.conversationId);
+    if (!mounted) return;
 
     // Opening the thread is what clears its unread state — one pass over the
     // inbound backlog rather than a request per message per build frame.
@@ -96,8 +107,8 @@ class _ConvesationChatScreenState extends State<ConvesationChatScreen> {
     });
   }
 
-  void _handleSendMessage(String text) {
-    if (text.trim().isEmpty) return;
+  Future<bool> _handleSendMessage(String text) async {
+    if (text.trim().isEmpty) return false;
 
     // Send acquired — clear any saved draft immediately so it doesn't
     // resurrect on a subsequent chat open. Also cancel a pending debounce
@@ -108,12 +119,13 @@ class _ConvesationChatScreenState extends State<ConvesationChatScreen> {
       conversationId: widget.conversationId,
     );
 
-    context.read<ConversationsCubit>().handleSendMessage(
+    final initiatorId = widget.initiator?.id?.toString();
+    final recipientId = widget.recipient?.id?.toString();
+    final sent = context.read<ConversationsCubit>().handleSendMessage(
           text: text,
           conversationId: widget.conversationId,
           currentUserId: _currentUserId,
-          otherUserId:
-              'other_user_id', // TODO: Replace with actual other user ID
+          otherUserId: initiatorId == _currentUserId ? recipientId : initiatorId,
         );
 
     // Scroll to bottom after sending
@@ -126,6 +138,7 @@ class _ConvesationChatScreenState extends State<ConvesationChatScreen> {
         );
       }
     });
+    return sent;
   }
 
   @override
@@ -149,20 +162,16 @@ class _ConvesationChatScreenState extends State<ConvesationChatScreen> {
       return null;
     }();
 
-    return WillPopScope(
-      onWillPop: () async {
-        context.read<ConversationsCubit>().stopPollingMessages();
-        return true;
-      },
-      child: Scaffold(
-        appBar: CustomAppBar(
-          title: isInitiator
-              ? widget.recipient?.name ?? 'Chat'
-              : isRecipient
-                  ? widget.initiator?.name ?? 'Chat'
-                  : 'Chat',
-          actions: isStylist && otherUserId != null
-              ? [
+    return Scaffold(
+      appBar: CustomAppBar(
+        title: isInitiator
+            ? widget.recipient?.name ?? 'Chat'
+            : isRecipient
+                ? widget.initiator?.name ?? 'Chat'
+                : 'Chat',
+        actions: otherUserId != null
+            ? [
+                if (isStylist)
                   IconButton(
                     tooltip: 'Request Payment',
                     icon: const Icon(Icons.attach_money),
@@ -172,62 +181,68 @@ class _ConvesationChatScreenState extends State<ConvesationChatScreen> {
                       conversationId: widget.conversationId,
                     ),
                   ),
-                ]
-              : null,
-        ),
-        body: BlocConsumer<ConversationsCubit, ConversationsState>(
-          listenWhen: (prev, curr) =>
-              prev.chatMessagesState.data != curr.chatMessagesState.data,
-          listener: (context, state) {
-            // Messages that arrive from the polling loop while the thread is
-            // open should not resurrect the unread badge.
-            unawaited(
-              context.read<ConversationsCubit>().markConversationAsRead(
-                    widget.conversationId,
-                    currentUserId: widget.currentUserId,
-                  ),
-            );
-          },
-          builder: (context, state) {
-            final messages = state.chatMessagesState.data ?? [];
-
-            return Column(
-              children: [
-                if (state.chatMessagesState.isLoading)
-                  const LinearProgressIndicator()
-                else
-                  const SizedBox.shrink(),
-                Expanded(
-                  child: messages.isEmpty
-                      ? const Center(
-                          child: Text('No messages yet'),
-                        )
-                      : ListView.builder(
-                          reverse: true,
-                          controller: _scrollController,
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          itemCount: messages.length,
-                          itemBuilder: (context, index) {
-                            final message = messages[index];
-                            final isCurrentUser =
-                                message.senderId == _currentUserId;
-
-                            return ChatMessageBubble(
-                              message: message,
-                              isCurrentUser: isCurrentUser,
-                            );
-                          },
-                        ),
+                // Report / Block the other participant.
+                SafetyUserMenu(
+                  userId: otherUserId.toString(),
+                  userName: isInitiator
+                      ? widget.recipient?.name
+                      : widget.initiator?.name,
                 ),
-                ChatInputField(
-                  onSend: _handleSendMessage,
-                  onChanged: _handleDraftChanged,
-                  initialText: _initialDraft,
+              ]
+            : null,
+      ),
+      body: BlocConsumer<ConversationsCubit, ConversationsState>(
+        listenWhen: (prev, curr) =>
+            prev.chatMessagesState.data != curr.chatMessagesState.data,
+        listener: (context, state) {
+          // Messages that arrive from the polling loop while the thread is
+          // open should not resurrect the unread badge.
+          unawaited(
+            context.read<ConversationsCubit>().markConversationAsRead(
+                  widget.conversationId,
+                  currentUserId: widget.currentUserId,
                 ),
-              ],
-            );
-          },
-        ),
+          );
+        },
+        builder: (context, state) {
+          final messages = state.chatMessagesState.data ?? [];
+
+          return Column(
+            children: [
+              if (state.chatMessagesState.isLoading)
+                const LinearProgressIndicator()
+              else
+                const SizedBox.shrink(),
+              Expanded(
+                child: messages.isEmpty
+                    ? const Center(
+                        child: Text('No messages yet'),
+                      )
+                    : ListView.builder(
+                        reverse: true,
+                        controller: _scrollController,
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        itemCount: messages.length,
+                        itemBuilder: (context, index) {
+                          final message = messages[index];
+                          final isCurrentUser =
+                              message.senderId == _currentUserId;
+
+                          return ChatMessageBubble(
+                            message: message,
+                            isCurrentUser: isCurrentUser,
+                          );
+                        },
+                      ),
+              ),
+              ChatInputField(
+                onSend: _handleSendMessage,
+                onChanged: _handleDraftChanged,
+                initialText: _initialDraft,
+              ),
+            ],
+          );
+        },
       ),
     );
   }

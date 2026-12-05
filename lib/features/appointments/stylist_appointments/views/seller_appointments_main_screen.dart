@@ -8,6 +8,8 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:snip_fair/core/presentation/theme/app_colors.dart';
 import 'package:snip_fair/core/presentation/widgets/app_text.dart';
+import 'package:snip_fair/core/presentation/widgets/list_load_error.dart';
+import 'package:snip_fair/core/presentation/widgets/verified_badge.dart';
 import 'package:very_good_infinite_list/very_good_infinite_list.dart';
 import 'package:snip_fair/core/domain/entities/apointment/appointment.dart';
 import 'package:snip_fair/core/presentation/widgets/buttons/custom_button.dart';
@@ -32,11 +34,26 @@ class SellerAppointmentsMainScreen extends StatelessWidget {
         builder: (context, state) {
           final appointments = state.appointments.data ?? <StylistAppointment>[];
 
+          // A failed fetch is an error, never "No Appointments found".
+          final failed = state.appointments.hasError;
+          void retry() => context.read<SellerAppointMgtCubit>().getAppointments();
+
           return Column(
             children: [
               if (state.appointments.isLoading) const LinearProgressIndicator(),
+              if (failed && appointments.isNotEmpty)
+                ListRefreshFailedBanner(onRetry: retry),
               Expanded(
-                child: RefreshIndicator(
+                child: failed && appointments.isEmpty
+                    ? RefreshIndicator(
+                        onRefresh: () => context.read<SellerAppointMgtCubit>().getAppointments(),
+                        child: ListLoadError(
+                          title: "Couldn't load your appointments",
+                          error: state.appointments.error,
+                          onRetry: retry,
+                        ),
+                      )
+                    : RefreshIndicator(
                   onRefresh: () async {
                     context.read<SellerAppointMgtCubit>().getAppointments();
                   },
@@ -140,11 +157,23 @@ class AppointmentCard extends StatelessWidget {
                       text: appointment.portfolio?.title ?? '',
                       fontWeight: FontWeight.w600,
                     ),
-                    AppText(
-                      text: appointment.customer?.name ?? '',
-                      color: AppColors.primaryColor,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 12,
+                    Row(
+                      children: [
+                        Flexible(
+                          child: AppText(
+                            text: appointment.customer?.name ?? '',
+                            color: AppColors.primaryColor,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12,
+                          ),
+                        ),
+                        4.horizontalSpace,
+                        VerifiedBadge(
+                          size: 14,
+                          verified: appointment.counterpartyIdentityVerified ??
+                              appointment.customer?.identityVerified,
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -157,7 +186,7 @@ class AppointmentCard extends StatelessWidget {
                 ),
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 child: AppText(
-                  text: appointment.status?.toStatusText() ?? '',
+                  text: appointment.status.toStylistStatusText(),
                   fontSize: 10,
                   fontWeight: FontWeight.w600,
                   color: appointment.status.toStatusColor(),

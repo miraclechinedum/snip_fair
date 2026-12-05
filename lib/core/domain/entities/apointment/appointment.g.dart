@@ -47,6 +47,10 @@ StylistAppointment _$StylistAppointmentFromJson(Map<String, dynamic> json) =>
           ? null
           : Proof.fromJson(json['proof'] as Map<String, dynamic>),
       disputes: json['disputes'] as List<dynamic>?,
+      lifecycle: lifecycleFromJson(json['lifecycle']),
+      counterpartyIdentityVerified:
+          parseFlexibleBool(json['counterparty_identity_verified']),
+      counterpartyBlockState: json['counterparty_block_state'] as String?,
     );
 
 Map<String, dynamic> _$StylistAppointmentToJson(StylistAppointment instance) =>
@@ -76,4 +80,7 @@ Map<String, dynamic> _$StylistAppointmentToJson(StylistAppointment instance) =>
       'portfolio': instance.portfolio,
       'proof': instance.proof,
       'disputes': instance.disputes,
+      'lifecycle': lifecycleToJson(instance.lifecycle),
+      'counterparty_identity_verified': instance.counterpartyIdentityVerified,
+      'counterparty_block_state': instance.counterpartyBlockState,
     };

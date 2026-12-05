@@ -48,13 +48,19 @@ class SellerDashboardMainScreen extends StatelessWidget {
 
                     if (profileCompleteness == null) return const SizedBox();
 
-                    final isProfileComplete =
-                        AppHelper.isStylistProfileComplete(profileCompleteness);
-                    if (isProfileComplete) return const SizedBox();
+                    // Same rule and figure as the menu and profile screens:
+                    // the backend's stylist_account (approval not counted).
+                    if (AppHelper.isStylistVerificationComplete(
+                      profileCompleteness,
+                      state.stylistAccount,
+                    )) {
+                      return const SizedBox();
+                    }
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 12),
                       child: SellerProfileCompletedCompactView(
                         profileCompleteness: profileCompleteness,
+                        account: state.stylistAccount,
                       ),
                     );
                   },
@@ -78,10 +84,10 @@ class SellerDashboardMainScreen extends StatelessWidget {
                           ),
                           8.verticalSpace,
                           AppText(
-                            text: state.stylistStats.isLoading
-                                ? '.........'
-                                : state.stylistStats.hasSuccess
-                                    ? 'R${state.stylistStats.data!.total?.earnings}'
+                            text: state.stylistStats.data != null
+                                ? 'R${state.stylistStats.data!.total?.earnings}'
+                                : state.stylistStats.isLoading
+                                    ? '.........'
                                     : 'R0',
                             fontSize: 24,
                             fontWeight: FontWeight.w600,
@@ -114,10 +120,10 @@ class SellerDashboardMainScreen extends StatelessWidget {
                                 ),
                                 8.verticalSpace,
                                 AppText(
-                                  text: state.stylistStats.isLoading
-                                      ? '...'
-                                      : state.stylistStats.hasSuccess
-                                          ? '${state.stylistStats.data!.total?.activeAppointments}'
+                                  text: state.stylistStats.data != null
+                                      ? '${state.stylistStats.data!.total?.activeAppointments}'
+                                      : state.stylistStats.isLoading
+                                          ? '...'
                                           : '0',
                                   fontSize: 24,
                                   fontWeight: FontWeight.w600,
@@ -149,10 +155,10 @@ class SellerDashboardMainScreen extends StatelessWidget {
                                 ),
                                 8.verticalSpace,
                                 AppText(
-                                  text: state.stylistStats.isLoading
-                                      ? '...'
-                                      : state.stylistStats.hasSuccess
-                                          ? '${state.stylistStats.data!.averageRating}'
+                                  text: state.stylistStats.data != null
+                                      ? '${state.stylistStats.data!.averageRating}'
+                                      : state.stylistStats.isLoading
+                                          ? '...'
                                           : '0',
                                   fontSize: 24,
                                   fontWeight: FontWeight.w600,
@@ -185,10 +191,10 @@ class SellerDashboardMainScreen extends StatelessWidget {
                           ),
                           8.verticalSpace,
                           AppText(
-                            text: state.stylistStats.isLoading
-                                ? '...'
-                                : state.stylistStats.hasSuccess
-                                    ? '${state.stylistStats.data!.total?.appointments}'
+                            text: state.stylistStats.data != null
+                                ? '${state.stylistStats.data!.total?.appointments}'
+                                : state.stylistStats.isLoading
+                                    ? '...'
                                     : '0',
                             fontSize: 24,
                             fontWeight: FontWeight.w600,

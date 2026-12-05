@@ -1,4 +1,5 @@
 import 'package:iconsax/iconsax.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:auto_route/auto_route.dart';
 import 'package:auto_route/annotations.dart';
@@ -193,9 +194,11 @@ class SellerEarningScreen extends StatelessWidget implements AutoRouteWrapper {
         return _backendRefusal(error, fallback: withdrawalRejectedFallback);
       case WithdrawalFailureKind.uncertain:
         if (error is! RemoteException) {
-          debugPrint(
-            '[EARNINGS] Unexpected payout error: ${error.runtimeType}',
-          );
+          if (kDebugMode) {
+            debugPrint(
+              '[EARNINGS] Unexpected payout error: ${error.runtimeType}',
+            );
+          }
         }
         return withdrawalUncertainMessage;
     }
@@ -244,7 +247,9 @@ class SellerEarningScreen extends StatelessWidget implements AutoRouteWrapper {
       final message = error.errorResponse?.message.trim();
       return message == null || message.isEmpty ? fallback : message;
     }
-    debugPrint('[EARNINGS] Unexpected payout error: ${error.runtimeType}');
+    if (kDebugMode) {
+      debugPrint('[EARNINGS] Unexpected payout error: ${error.runtimeType}');
+    }
     return fallback;
   }
 

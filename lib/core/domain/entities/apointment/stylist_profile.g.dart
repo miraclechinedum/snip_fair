@@ -17,7 +17,7 @@ StylistProfile _$StylistProfileFromJson(Map<String, dynamic> json) =>
       identificationProof: json['identification_proof'] as String?,
       visitsCount: (json['visits_count'] as num?)?.toInt(),
       status: json['status'] as String?,
-      isAvailable: json['is_available'] as bool?,
+      isAvailable: parseFlexibleBool(json['is_available']),
       createdAt: json['created_at'] == null
           ? null
           : DateTime.parse(json['created_at'] as String),

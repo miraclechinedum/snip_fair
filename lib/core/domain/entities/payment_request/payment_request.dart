@@ -1,7 +1,11 @@
 import 'package:json_annotation/json_annotation.dart';
 import 'package:snip_fair/core/domain/entities/payment_request/payment_request_status.dart';
+import 'package:snip_fair/core/utils/json_coercion.dart';
 
 part 'payment_request.g.dart';
+
+/// Money arrives as a JSON number or a decimal string (`"150.00"`).
+double? _doubleOrNull(dynamic v) => toNumOrNull(v)?.toDouble();
 
 // ---------------------------------------------------------------------------
 // PaymentRequestUser
@@ -48,8 +52,9 @@ class PaymentRequestItem {
   String? name;
   String? description;
   int? quantity;
-  @JsonKey(name: 'unit_price')
+  @JsonKey(name: 'unit_price', fromJson: _doubleOrNull)
   double? unitPrice;
+  @JsonKey(fromJson: _doubleOrNull)
   double? amount;
 
   Map<String, dynamic> toJson() => _$PaymentRequestItemToJson(this);
@@ -102,7 +107,7 @@ class PaymentRequest {
   PaymentRequestUser? payer;
   String? title;
   String? description;
-  @JsonKey(name: 'total_amount')
+  @JsonKey(name: 'total_amount', fromJson: _doubleOrNull)
   double? totalAmount;
 
   /// Raw status string from API ('pending', 'accepted', etc.)

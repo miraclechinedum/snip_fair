@@ -4,15 +4,13 @@ import 'package:flutter/foundation.dart';
 import 'package:equatable/equatable.dart';
 import 'package:injectable/injectable.dart';
 import 'package:fluttertoast/fluttertoast.dart';
+import 'package:snip_fair/core/services/realtime/realtime_registration.dart';
 import 'package:snip_fair/core/network/api_result.dart';
 import 'package:snip_fair/core/utils/pagination_data.dart';
 import 'package:snip_fair/core/utils/base/process_state.dart';
 import 'package:snip_fair/core/services/analytics_service.dart';
-import 'package:snip_fair/core/services/notification_service.dart';
-import 'package:snip_fair/core/di/injector.dart';
-import 'package:snip_fair/core/presentation/cubit/app_cubit.dart';
-import 'package:snip_fair/features/account/customer/profile_management/cubit/customer_profile_mgt_cubit.dart';
-import 'package:snip_fair/features/account/seller/earnings/cubit/earnings_cubit.dart';
+import 'package:snip_fair/core/services/app_refresh_bus.dart';
+import 'package:snip_fair/core/services/session_status_holder.dart';
 import 'package:snip_fair/core/data/repositories/profile_repository.dart';
 import 'package:snip_fair/core/domain/entities/chat_message_list/chat_message.dart';
 import 'package:snip_fair/core/domain/entities/payment_request/payment_request.dart';
@@ -26,6 +24,8 @@ import 'package:snip_fair/core/domain/entities/checkout_payment/payment_reconcil
 import 'package:snip_fair/features/conversations/data/payment_request_attempt_store.dart';
 import 'package:snip_fair/core/utils/app_extensions.dart';
 import 'package:snip_fair/core/data/datasources/remote/snip_fair_backend_remote_source.dart';
+import 'package:snip_fair/features/safety/data/safety_copy.dart';
+import 'package:snip_fair/features/safety/data/safety_failure.dart';
 
 part 'conversations_state.dart';
 
@@ -33,28 +33,74 @@ part 'conversations_state.dart';
 class ConversationsCubit extends Cubit<ConversationsState> {
   ConversationsCubit(
     this._profileRepository, {
-    PaymentRequestAttemptStore? attemptStore,
+    @ignoreParam PaymentRequestAttemptStore? attemptStore,
+    AppRefreshBus? refreshBus,
+    SessionStatusHolder? sessionStatus,
+    @ignoreParam bool Function()? isRealtimeLive,
   })  : _attemptStore = attemptStore ?? const LocalPaymentRequestAttemptStore(),
+        _bus = refreshBus ?? registeredRefreshBus,
+        _sessionStatus = sessionStatus,
+        _isRealtimeLive =
+            isRealtimeLive ?? (() => registeredRealtime?.isLive ?? false),
         super(ConversationsState.initial()) {
-    _chatNotificationsSubscription = null;
-    _chatNotificationsSubscription =
-        NotificationService.instance.updates.listen((event) {
-      final type = event['type'] as String?;
-      if (type == 'conversation') {
-        final conversationId = event['type_identifier'] as String?;
-        if (conversationId != null) {
-          fetchChatMessages(conversationId, silent: true);
-          fetchConversations(true);
-        }
-      } else if (type == 'payment_request') {
-        unawaited(onPaymentRequestPush(event['type_identifier']));
-      }
+    _listRefresh = CoalescedRefresh(() async {
+      if (!_mayRefresh) return;
+      await Future.wait([
+        fetchConversations(true),
+        _fetchUnreadConversationsCount(),
+      ]);
     });
+    _newMessagesRefresh = CoalescedRefresh(() async {
+      final active = state.activeConversationId;
+      if (active == null || !_mayRefresh) return;
+      await fetchChatMessages(active, silent: true, newOnly: true);
+    });
+    _refreshSub = _bus?.stream.listen(_onRefreshTopic);
   }
 
   final ProfileRepository _profileRepository;
+  final AppRefreshBus? _bus;
+  final SessionStatusHolder? _sessionStatus;
+  late final CoalescedRefresh _listRefresh;
 
-  StreamSubscription<Map<String, dynamic>>? _chatNotificationsSubscription;
+  /// Newer messages of the open thread, for push / realtime topics: a burst
+  /// of events costs one request (plus at most one follow-up).
+  late final CoalescedRefresh _newMessagesRefresh;
+  StreamSubscription<RefreshTopic>? _refreshSub;
+
+  bool get _mayRefresh {
+    if (isClosed) return false;
+    final session = _sessionStatus ?? registeredSessionStatus;
+    return session == null || session.isAuthenticated;
+  }
+
+  /// Push / producer topics. A chat push for the open conversation refreshes
+  /// its messages; one for any other conversation refreshes only the list
+  /// and the unread count — never the open thread.
+  void _onRefreshTopic(RefreshTopic topic) {
+    switch (topic.kind) {
+      case RefreshKind.conversations:
+        _listRefresh.request();
+      case RefreshKind.chatMessages:
+        // No id ([RefreshTopic.activeChat]): whichever thread is open, e.g.
+        // after a realtime reconnect.
+        final conversationId = topic.id;
+        final active = state.activeConversationId;
+        if (active != null &&
+            (conversationId == null || conversationId == active) &&
+            _mayRefresh) {
+          _newMessagesRefresh.request();
+        }
+        _listRefresh.request();
+      case RefreshKind.paymentRequests:
+        if (topic.id != null && _mayRefresh) {
+          unawaited(onPaymentRequestPush(topic.id));
+        }
+      // ignore: no_default_cases
+      default:
+        break;
+    }
+  }
 
   Future<void> fetchConversations([bool silent = false]) async {
     if (!silent) {
@@ -91,9 +137,17 @@ class ConversationsCubit extends Cubit<ConversationsState> {
     );
   }
 
-  Future<ChatConversation?> startConversation(String recipientId) async {
+  /// Opens (or creates) the conversation with [recipientId]. On 403
+  /// USER_BLOCKED, [onBlocked] runs so the caller can refresh a stale block
+  /// state (e.g. the other person blocked them after the page loaded).
+  Future<ChatConversation?> startConversation(
+    String recipientId, {
+    void Function()? onBlocked,
+  }) async {
     Fluttertoast.showToast(msg: 'Starting conversation...');
-    clearChatMessages();
+    // An open thread keeps its messages; the new chat screen activates its
+    // own conversation when it opens.
+    if (state.activeConversationId == null) clearChatMessages();
 
     final response =
         await _profileRepository.startConversation(recipientId: recipientId);
@@ -101,30 +155,159 @@ class ConversationsCubit extends Cubit<ConversationsState> {
     return response.when(
       success: (data) => data,
       failure: (error) {
-        Fluttertoast.showToast(msg: 'Failed to start conversation');
+        final blocked = isUserBlockedError(error);
+        Fluttertoast.showToast(
+          msg: blocked
+              ? SafetyCopy.blockedChatMessage
+              : 'Failed to start conversation',
+        );
+        if (blocked) onBlocked?.call();
         return null;
       },
     );
   }
 
+  // ---------------------------------------------------------------------------
+  // Chat thread isolation
+  //
+  // One `chatMessagesState` serves the chat screen on top, identified by
+  // `state.activeConversationId`. Every messages request carries the
+  // conversation id and a monotonically increasing token; a response is
+  // applied only if its conversation is still the active one and no newer
+  // request was issued since.
+  // ---------------------------------------------------------------------------
+
+  /// Latest chat-messages request token.
+  int _chatRequestToken = 0;
+
+  /// Conversations whose chat screens are open, innermost last.
+  final List<String> _openConversations = [];
+
+  /// Makes [conversationId] the active conversation, dropping the previous
+  /// conversation's messages and any of its in-flight responses.
+  void _activateConversation(String conversationId) {
+    if (state.activeConversationId == conversationId) return;
+    _chatRequestToken++;
+    emit(
+      state.copyWith(
+        activeConversationId: conversationId,
+        chatMessagesState: const ProcessState.success([]),
+        chatPaginationData: const PaginationData(),
+      ),
+    );
+  }
+
+  /// Called by the chat screen's `initState`: activates the conversation,
+  /// performs the single initial fetch and starts the 10 s message poll.
+  Future<void> openConversation(
+    String conversationId, {
+    Duration pollInterval = const Duration(seconds: 10),
+  }) {
+    _openConversations.add(conversationId);
+    _activateConversation(conversationId);
+    startPollingMessages(conversationId, interval: pollInterval);
+    return fetchChatMessages(conversationId);
+  }
+
+  /// Called by the chat screen's `dispose`: stops its poll. When another
+  /// chat screen is still open underneath, that one becomes active again.
+  void closeConversation(String conversationId) {
+    final index = _openConversations.lastIndexOf(conversationId);
+    if (index >= 0) _openConversations.removeAt(index);
+    if (isClosed || state.activeConversationId != conversationId) return;
+
+    stopPollingMessages();
+    if (_openConversations.isNotEmpty) {
+      final previous = _openConversations.last;
+      _activateConversation(previous);
+      startPollingMessages(previous);
+      unawaited(fetchChatMessages(previous));
+      return;
+    }
+    _chatRequestToken++;
+    emit(
+      state.copyWith(
+        clearActiveConversation: true,
+        chatMessagesState: const ProcessState.success([]),
+        chatPaginationData: const PaginationData(),
+      ),
+    );
+  }
+
+  /// Newest message id the server has confirmed in the open thread. Local
+  /// bubbles (negative ids) never count.
+  int? get _latestServerMessageId {
+    int? latest;
+    for (final message in state.chatMessagesState.data ?? const <ChatMessage>[]) {
+      final id = message.id;
+      if (id != null && id > 0 && (latest == null || id > latest)) {
+        latest = id;
+      }
+    }
+    return latest;
+  }
+
+  /// Local bubbles whose send has not finished yet.
+  final Set<int> _sendingLocalIds = {};
+
+  /// Local bubbles whose send succeeded, with the request token current at
+  /// that moment: a fetch issued after it includes the server's copy, so the
+  /// bubble then goes; an older fetch keeps it.
+  final Map<int, int> _deliveredLocalIds = {};
+
+  /// The bubbles to keep from [messages] when [token]'s response replaces
+  /// the server messages.
+  List<ChatMessage> _localBubblesFor(List<ChatMessage> messages, int token) {
+    final kept = <ChatMessage>[];
+    for (final message in messages) {
+      final id = message.id;
+      if (id == null || id > 0) continue;
+      final deliveredAt = _deliveredLocalIds[id];
+      if (_sendingLocalIds.contains(id) ||
+          (deliveredAt != null && token <= deliveredAt)) {
+        kept.add(message);
+      } else {
+        _deliveredLocalIds.remove(id);
+      }
+    }
+    return kept;
+  }
+
+  /// Loads the open thread's messages.
+  ///
+  /// [newOnly]: only messages newer than the newest one already shown
+  /// (`?after_id=`), merged in by id. Falls back to a full page-one load
+  /// when nothing is shown yet, and when the newer messages fill more than
+  /// one page (no gap is ever left).
   Future<void> fetchChatMessages(
     String conversationId, {
     bool loadMore = false,
     bool silent = false,
+    bool newOnly = false,
   }) async {
+    final active = state.activeConversationId;
+    if (active == null) {
+      // Direct fetch with no chat screen registered: it becomes active.
+      _activateConversation(conversationId);
+    } else if (active != conversationId) {
+      // Never load another conversation's messages into the open thread.
+      return;
+    }
+
+    final afterId = newOnly && !loadMore ? _latestServerMessageId : null;
+    final token = ++_chatRequestToken;
     if (!loadMore && !silent) {
-      clearChatMessages();
       emit(
         state.copyWith(
           chatMessagesState: ProcessState.loading(state.chatMessagesState.data),
           chatPaginationData: const PaginationData(),
         ),
       );
-    } else {
+    } else if (loadMore) {
       emit(
         state.copyWith(
           chatPaginationData: PaginationData(
-            isLoadingMore: loadMore,
+            isLoadingMore: true,
             nextPageCursor: state.chatPaginationData.nextPageCursor,
             prevPageCursor: state.chatPaginationData.prevPageCursor,
           ),
@@ -132,28 +315,68 @@ class ConversationsCubit extends Cubit<ConversationsState> {
       );
     }
 
-    final result = await _profileRepository.getChatMessages(conversationId);
+    final result = await _profileRepository.getChatMessages(
+      conversationId,
+      afterId: afterId,
+    );
+    if (isClosed) return;
+    if (state.activeConversationId != conversationId ||
+        token != _chatRequestToken) {
+      // Stale: another conversation is open now, or a newer request for
+      // this one was issued. Only undo our own loading flag.
+      if (loadMore && state.activeConversationId == conversationId) {
+        emit(
+          state.copyWith(
+            chatPaginationData: PaginationData(
+              nextPageCursor: state.chatPaginationData.nextPageCursor,
+              prevPageCursor: state.chatPaginationData.prevPageCursor,
+              hasReachedMax: state.chatPaginationData.hasReachedMax,
+            ),
+          ),
+        );
+      }
+      return;
+    }
 
     result.when(
       success: (data) {
-        if (loadMore) {
-          final currentMessages = state.chatMessagesState.data ?? [];
-          final updatedMessages = [...currentMessages, ...?data.data];
+        final incoming = (data.data ?? const <ChatMessage>[])
+            .where(
+              (m) =>
+                  m.conversationId == null ||
+                  m.conversationId == conversationId,
+            )
+            .toList();
+        final current = state.chatMessagesState.data ?? const <ChatMessage>[];
+        if (afterId != null) {
+          if (data.nextCursor != null) {
+            // More new messages than one page: reload page one instead of
+            // leaving a gap between the newest page and what is shown.
+            unawaited(fetchChatMessages(conversationId, silent: true));
+            return;
+          }
+          final incomingIds = {for (final m in incoming) m.id};
           emit(
             state.copyWith(
-              chatMessagesState: ProcessState.success(updatedMessages),
-              chatPaginationData: PaginationData(
-                nextPageCursor: data.nextCursor,
-                prevPageCursor: data.prevCursor,
-                hasReachedMax: data.nextCursor == null,
-              ),
+              chatMessagesState: ProcessState.success([
+                ..._localBubblesFor(current, token),
+                ...incoming,
+                ...current.where(
+                  (m) =>
+                      (m.id == null || m.id! > 0) &&
+                      !incomingIds.contains(m.id),
+                ),
+              ]),
             ),
           );
           return;
         }
+        final messages = loadMore
+            ? [...current, ...incoming]
+            : [..._localBubblesFor(current, token), ...incoming];
         emit(
           state.copyWith(
-            chatMessagesState: ProcessState.success(data.data ?? []),
+            chatMessagesState: ProcessState.success(messages),
             chatPaginationData: PaginationData(
               nextPageCursor: data.nextCursor,
               prevPageCursor: data.prevCursor,
@@ -163,11 +386,16 @@ class ConversationsCubit extends Cubit<ConversationsState> {
         );
       },
       failure: (error) {
-        stopPollingMessages();
+        // Keep what is on screen; the next poll tick tries again.
         emit(
           state.copyWith(
             chatMessagesState: ProcessState.success(
               state.chatMessagesState.data ?? const <ChatMessage>[],
+            ),
+            chatPaginationData: PaginationData(
+              nextPageCursor: state.chatPaginationData.nextPageCursor,
+              prevPageCursor: state.chatPaginationData.prevPageCursor,
+              hasReachedMax: state.chatPaginationData.hasReachedMax,
             ),
           ),
         );
@@ -175,17 +403,27 @@ class ConversationsCubit extends Cubit<ConversationsState> {
     );
   }
 
-  Future<void> handleSendMessage({
+  /// Ids of messages shown before the server confirmed them: negative, so
+  /// they can never collide with a real message id.
+  int _localMessageId = 0;
+
+  /// Sends [text]. Returns true when the server accepted it. On failure the
+  /// unsent bubble is removed and false tells the screen to give the text
+  /// back to the user (nothing typed is lost). Never retried automatically:
+  /// a retried POST could send the message twice.
+  Future<bool> handleSendMessage({
     required String text,
     required String conversationId,
     required String? currentUserId,
     required String? otherUserId,
   }) async {
-    if (text.trim().isEmpty) return;
-    final currentMessages = state.chatMessagesState.data ?? [];
-    // TODO: Replace with actual API call to send message
+    if (text.trim().isEmpty) return false;
+    // Only the open thread shows the optimistic bubble.
+    final isActive = state.activeConversationId == null ||
+        state.activeConversationId == conversationId;
+    final currentMessages = [...?state.chatMessagesState.data];
     final newMessage = ChatMessage(
-      id: currentMessages.length + 1,
+      id: --_localMessageId,
       conversationId: conversationId,
       senderId: currentUserId,
       receiverId: otherUserId,
@@ -195,37 +433,61 @@ class ConversationsCubit extends Cubit<ConversationsState> {
     );
 
     currentMessages.insert(0, newMessage);
+    _sendingLocalIds.add(newMessage.id!);
 
-    emit(
-      state.copyWith(
-        chatMessagesState: ProcessState.success(
-          List<ChatMessage>.from(currentMessages),
+    if (isActive) {
+      emit(
+        state.copyWith(
+          chatMessagesState: ProcessState.success(
+            List<ChatMessage>.from(currentMessages),
+          ),
         ),
-      ),
-    );
-    Fluttertoast.showToast(msg: 'Sending message...');
+      );
+    }
     final response = await _profileRepository.sendMessage(
       conversationId: conversationId,
       text: text,
     );
 
-    response.when(
+    return response.when(
       success: (data) {
-        // fetchChatMessages(conversationId);
-
-        Fluttertoast.showToast(msg: 'Message sent');
-        fetchConversations(true);
+        _sendingLocalIds.remove(newMessage.id);
+        if (isClosed) return true;
+        // The server's copy replaces the local bubble (one fetch of the
+        // newer messages, no duplicate), and the list moves this thread to
+        // the top.
+        _deliveredLocalIds[newMessage.id!] = _chatRequestToken;
+        if (state.activeConversationId == conversationId) {
+          unawaited(
+            fetchChatMessages(conversationId, silent: true, newOnly: true),
+          );
+        }
+        unawaited(fetchConversations(true));
+        return true;
       },
       failure: (error) {
-        Fluttertoast.showToast(msg: 'Failed to send message');
-
+        _sendingLocalIds.remove(newMessage.id);
+        // 403 USER_BLOCKED: say why. Either way the bubble that was never
+        // delivered goes, and the screen restores the text.
+        final blocked = isUserBlockedError(error);
+        Fluttertoast.showToast(
+          msg: blocked
+              ? SafetyCopy.blockedChatMessage
+              : "Message not sent. It's back in the box — try again.",
+        );
+        if (isClosed || state.activeConversationId != conversationId) {
+          return false;
+        }
         emit(
           state.copyWith(
             chatMessagesState: ProcessState.success(
-              List<ChatMessage>.from(currentMessages),
+              (state.chatMessagesState.data ?? currentMessages)
+                  .where((m) => m.id != newMessage.id)
+                  .toList(),
             ),
           ),
         );
+        return false;
       },
     );
   }
@@ -255,6 +517,15 @@ class ConversationsCubit extends Cubit<ConversationsState> {
   /// every rebuild/poll tick.
   final Set<String> _readFlushInFlight = {};
 
+  /// After a failed mark-read, no new attempt for that conversation before
+  /// this time (the screen re-asks on every message-list change; without a
+  /// back-off a failing request looped: POST + three GETs per round).
+  final Map<String, DateTime> _readRetryNotBefore = {};
+  static const readRetryBackoff = Duration(seconds: 30);
+
+  @visibleForTesting
+  DateTime Function() clock = DateTime.now;
+
   /// Clears the unread state for a whole conversation in one pass.
   ///
   /// Called once when the chat screen opens (and again whenever new inbound
@@ -271,41 +542,76 @@ class ConversationsCubit extends Cubit<ConversationsState> {
     required String? currentUserId,
   }) async {
     if (_readFlushInFlight.contains(conversationId)) return;
+    // The loaded messages belong to the active conversation only: never send
+    // its message ids against another conversation.
+    if (state.activeConversationId != conversationId) return;
 
     final messages = state.chatMessagesState.data ?? const <ChatMessage>[];
     final unread = messages
         .where(
           (m) =>
               m.id != null &&
+              (m.conversationId == null ||
+                  m.conversationId == conversationId) &&
               (m.isRead ?? false) == false &&
               m.senderId != currentUserId,
         )
         .toList(growable: false);
 
     if (unread.isEmpty) return;
+    final notBefore = _readRetryNotBefore[conversationId];
+    if (notBefore != null && clock().isBefore(notBefore)) return;
     _readFlushInFlight.add(conversationId);
 
-    // Optimistic local clear so the row badge and the app-bar badge drop
-    // straight away rather than waiting a poll cycle.
+    // Optimistic local clear so the row badge, the app-bar badge and the
+    // messages themselves read as read straight away (the screen's listener
+    // then finds nothing unread and does not ask again).
     _applyLocalReadClear(conversationId, unread.length);
+    _markLoadedMessagesRead(conversationId, currentUserId);
 
+    bool ok;
     try {
-      for (final message in unread) {
-        final result = await _profileRepository.markMessageAsRead(
-          conversationId: conversationId,
-          messageId: message.id.toString(),
-        );
-        if (result is Failure) break;
-      }
+      // ONE request: the server marks every unread message of the thread
+      // addressed to this user (newest id given for the read receipt).
+      final newest = unread
+          .map((m) => m.id)
+          .whereType<num>()
+          .reduce((a, b) => a > b ? a : b);
+      final result = await _profileRepository.markMessageAsRead(
+        conversationId: conversationId,
+        messageId: newest.toString(),
+      );
+      ok = result is! Failure;
     } finally {
       _readFlushInFlight.remove(conversationId);
     }
+    if (ok) {
+      _readRetryNotBefore.remove(conversationId);
+    } else {
+      _readRetryNotBefore[conversationId] = clock().add(readRetryBackoff);
+    }
 
     if (isClosed) return;
-    await fetchChatMessages(conversationId, silent: true);
-    if (isClosed) return;
+    // The counts come back from the server either way.
     await fetchConversations(true);
     unawaited(_fetchUnreadConversationsCount());
+  }
+
+  void _markLoadedMessagesRead(String conversationId, String? currentUserId) {
+    if (state.activeConversationId != conversationId) return;
+    final messages = state.chatMessagesState.data;
+    if (messages == null) return;
+    emit(
+      state.copyWith(
+        chatMessagesState: ProcessState.success([
+          for (final m in messages)
+            if ((m.isRead ?? false) == false && m.senderId != currentUserId)
+              (ChatMessage.fromJson(m.toJson())..isRead = true)
+            else
+              m,
+        ]),
+      ),
+    );
   }
 
   /// Local-only projection of "this conversation is now read". Purely a
@@ -340,17 +646,48 @@ class ConversationsCubit extends Cubit<ConversationsState> {
     );
   }
 
-  //Write a functions that start polling for new messages every 30 seconds
+  /// Whether the realtime channel is live. Polling is the fallback: while
+  /// realtime delivers changes, the polls only run every few ticks.
+  final bool Function() _isRealtimeLive;
+
+  /// With realtime live, the open chat is polled every 3rd tick (30 s) and
+  /// the unread count every 4th (60 s) as a safety net.
+  static const realtimeMessagePollEvery = 3;
+  static const realtimeUnreadPollEvery = 4;
+  int _messagePollTicks = 0;
+  int _unreadPollTicks = 0;
+
+  /// Every this many message polls, page one is reloaded in full; the
+  /// others fetch only newer messages. The full load picks up read receipts
+  /// on sent messages (not pushed to the app) and removed messages.
+  static const fullMessageReloadEvery = 3;
+  int _messagePollFetches = 0;
+
   Timer? _pollingTimer;
   String? _polledConversationId;
+  Duration _messagePollInterval = const Duration(seconds: 10);
   bool _isPollingFetchInProgress = false;
 
-  // Separate polling loop for the CONVERSATIONS LIST (drives the unread
-  // badge on the message icon). Independent from the per-chat message
-  // polling above.
+  /// True while the app is in the background: no timer runs.
+  bool _backgrounded = false;
+
+  // Separate polling loop for the unread badge on the message icon.
+  // Independent from the per-chat message polling above.
   Timer? _conversationsPollingTimer;
   bool _isConversationsPollingInProgress = false;
 
+  /// The conversation whose messages are being polled (testing aid).
+  @visibleForTesting
+  String? get polledConversationId =>
+      (_pollingTimer?.isActive ?? false) ? _polledConversationId : null;
+
+  /// Whether the unread-count poll is running (testing aid).
+  @visibleForTesting
+  bool get isPollingUnreadCount => _conversationsPollingTimer?.isActive ?? false;
+
+  /// Polls [conversationId]'s messages every [interval] while its chat
+  /// screen is visible. Does not fetch immediately — [openConversation]
+  /// performs the single initial fetch. Polls only the active conversation.
   void startPollingMessages(
     String conversationId, {
     Duration interval = const Duration(seconds: 10),
@@ -359,17 +696,23 @@ class ConversationsCubit extends Cubit<ConversationsState> {
         (_pollingTimer?.isActive ?? false)) {
       return;
     }
-    stopPollingMessages();
+    _pollingTimer?.cancel();
+    _pollingTimer = null;
     _polledConversationId = conversationId;
-
-    // Immediate fetch before starting periodic polling
-    fetchChatMessages(conversationId);
+    _messagePollInterval = interval;
+    if (_backgrounded) return; // Restarted by resumeMessagePolling.
 
     _pollingTimer = Timer.periodic(interval, (_) async {
       if (_isPollingFetchInProgress) return;
+      if (state.activeConversationId != conversationId) return;
+      if (_isRealtimeLive() &&
+          ++_messagePollTicks % realtimeMessagePollEvery != 0) {
+        return;
+      }
       _isPollingFetchInProgress = true;
       try {
-        await fetchChatMessages(conversationId, silent: true);
+        final full = ++_messagePollFetches % fullMessageReloadEvery == 0;
+        await fetchChatMessages(conversationId, silent: true, newOnly: !full);
       } catch (_) {
         // ignore errors during polling
       } finally {
@@ -385,20 +728,35 @@ class ConversationsCubit extends Cubit<ConversationsState> {
     _isPollingFetchInProgress = false;
   }
 
-  /// Polls the conversations list every [interval] to keep the unread-badge
-  /// count fresh while the app is foregrounded. MainScreen starts this in
-  /// initState / on `AppLifecycleState.resumed` and stops it on
-  /// paused/inactive/hidden/detached so the timer doesn't run when the user
-  /// isn't watching.
+  /// App went to the background: stop the message poll (the open chat is
+  /// remembered) and the unread-count poll.
+  void pauseMessagePolling() {
+    _backgrounded = true;
+    _pollingTimer?.cancel();
+    _pollingTimer = null;
+    _isPollingFetchInProgress = false;
+    stopPollingConversations();
+  }
+
+  /// App came back: restart the message poll only if a chat is still open,
+  /// with one immediate refresh of it.
+  void resumeMessagePolling() {
+    _backgrounded = false;
+    final active = state.activeConversationId;
+    if (active == null || !_openConversations.contains(active)) return;
+    final id = _polledConversationId ?? active;
+    _polledConversationId = null;
+    startPollingMessages(id, interval: _messagePollInterval);
+    unawaited(fetchChatMessages(id, silent: true, newOnly: true));
+  }
+
+  /// Polls the unread count every [interval] (15 s) while the app is
+  /// foregrounded; pushes cover the rest. MainScreen starts this in
+  /// initState / on resume and stops it in the background.
   ///
   /// Idempotent — calling while already active is a no-op.
-  ///
-  /// Note: currently backed by `GET /conversations`, which returns full
-  /// conversation objects with embedded message previews (not a cheap count
-  /// endpoint). A dedicated `/conversations/unread-count` is queued as a
-  /// backend follow-up; swapping to it will be a one-line change here.
   void startPollingConversations({
-    Duration interval = const Duration(seconds: 4),
+    Duration interval = const Duration(seconds: 15),
   }) {
     if (_conversationsPollingTimer?.isActive ?? false) return;
     // Immediate fetch so the badges are fresh at the moment polling starts
@@ -407,6 +765,10 @@ class ConversationsCubit extends Cubit<ConversationsState> {
     _fetchUnreadConversationsCount();
     _conversationsPollingTimer = Timer.periodic(interval, (_) async {
       if (_isConversationsPollingInProgress) return;
+      if (_isRealtimeLive() &&
+          ++_unreadPollTicks % realtimeUnreadPollEvery != 0) {
+        return;
+      }
       _isConversationsPollingInProgress = true;
       try {
         await _fetchUnreadConversationsCount();
@@ -431,6 +793,7 @@ class ConversationsCubit extends Cubit<ConversationsState> {
   /// paths (message-icon tap, pull-to-refresh, chat push).
   Future<void> _fetchUnreadConversationsCount() async {
     final result = await _profileRepository.getConversationsUnreadCount();
+    if (isClosed) return;
     result.when(
       success: (count) {
         emit(state.copyWith(unreadConversationsCount: count));
@@ -444,7 +807,16 @@ class ConversationsCubit extends Cubit<ConversationsState> {
   void onLogout() {
     stopPollingMessages();
     stopPollingConversations();
+    _openConversations.clear();
+    _chatRequestToken++;
     clearChatMessages();
+    // The badge belonged to the signed-out account.
+    emit(
+      state.copyWith(
+        clearActiveConversation: true,
+        clearUnreadConversationsCount: true,
+      ),
+    );
     // Payment requests, attempts and unresolved card payments belong to the
     // signed-out account; none of it may carry over to the next one.
     _paymentRequestCache.clear();
@@ -572,17 +944,13 @@ class ConversationsCubit extends Cubit<ConversationsState> {
   /// transaction record — the backend remains the sole source of truth for
   /// any money value displayed.
   Future<void> _refreshMoneyStateAfterPay() async {
-    final appState = getIt<AppCubit>().state;
-    if (appState.isCustomer) {
-      final cubit = getIt<CustomerProfileMgtCubit>();
-      unawaited(cubit.getWallet(true));
-      unawaited(cubit.getWalletTransactions());
-    }
-    if (appState.isStylist) {
-      final earnings = getIt<EarningsCubit>();
-      unawaited(earnings.getEarnings());
-      unawaited(earnings.fetchTransactions(isInitial: true));
-    }
+    // Published to the live app-wide cubits (each refreshes only for its own
+    // role). `getIt<CustomerProfileMgtCubit>()` / `getIt<EarningsCubit>()`
+    // would build throwaway instances that no screen shows.
+    _bus?.publishAll(const [
+      RefreshTopic.wallet(),
+      RefreshTopic.earnings(),
+    ]);
   }
 
   // ---------------------------------------------------------------------------
@@ -903,6 +1271,7 @@ class ConversationsCubit extends Cubit<ConversationsState> {
         id,
         PaymentRequestPaymentPhase.failed,
         message: '$inWallet $reason',
+        moneyMoved: true,
       );
     }
   }
@@ -1300,6 +1669,7 @@ class ConversationsCubit extends Cubit<ConversationsState> {
           id,
           PaymentRequestPaymentPhase.topUpSucceededPaymentPending,
           depositId: depositId,
+          settling: true,
         );
         await payFromWallet(id);
       case PeachDepositVerdict.failed:
@@ -1738,9 +2108,12 @@ class ConversationsCubit extends Cubit<ConversationsState> {
     num? shortfall,
     num? walletBalance,
     num? requiredAmount,
+    bool moneyMoved = false,
+    bool settling = false,
   }) {
     if (isClosed) return;
     paymentRequestLog('Payment request $id: phase=${phase.name}');
+    final previous = paymentProgressFor(id).phase;
     final progress = PaymentRequestPaymentProgress(
       phase: phase,
       depositId: depositId,
@@ -1757,7 +2130,23 @@ class ConversationsCubit extends Cubit<ConversationsState> {
       ),
     );
     _syncPersistedAttempt(id, progress);
+    // Every way of paying a request ends here. Money moved (paid, or a card
+    // top-up reached the wallet first): the wallet / earnings screens refetch
+    // from the server — once per transition, never a local balance change.
+    // [settling]: the flow continues at once (paying from the wallet), and
+    // its outcome publishes; [moneyMoved]: a failure after the card top-up
+    // reached the wallet.
+    if (!settling &&
+        (moneyMoved ||
+            (phase != previous && _phasesThatMoveMoney.contains(phase)))) {
+      _bus?.publishAll(const [RefreshTopic.wallet(), RefreshTopic.earnings()]);
+    }
   }
+
+  static const _phasesThatMoveMoney = {
+    PaymentRequestPaymentPhase.successful,
+    PaymentRequestPaymentPhase.topUpSucceededPaymentPending,
+  };
 
   void _cacheAndNotify(int id, PaymentRequest request) {
     _paymentRequestCache[id] = request;
@@ -1810,7 +2199,6 @@ class ConversationsCubit extends Cubit<ConversationsState> {
   static const _mapperPlaceholderMessages = {
     'Server Error',
     'Unexpected Server error',
-    'An errorfrrr occured',
   };
 
   /// Customer-facing text for a failed `POST /payment/topup`.
@@ -1872,8 +2260,12 @@ class ConversationsCubit extends Cubit<ConversationsState> {
   }
 
   @override
-  Future<void> close() {
-    _chatNotificationsSubscription?.cancel();
+  Future<void> close() async {
+    await _refreshSub?.cancel();
+    _listRefresh.dispose();
+    _newMessagesRefresh.dispose();
+    stopPollingMessages();
+    stopPollingConversations();
     return super.close();
   }
 }

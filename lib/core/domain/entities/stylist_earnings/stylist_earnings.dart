@@ -53,11 +53,13 @@ List<UserTransaction>? earningsTransactionsFromJson(dynamic json) {
         ? UserTransaction.fromEarningsRow(row)
         : null;
     if (parsed == null) {
-      // Keys only: rows carry customer names and emails.
-      debugPrint(
-        '[EARNINGS] Skipped unreadable earnings row: '
-        '${row is Map ? 'keys=${row.keys.toList()}' : row.runtimeType}',
-      );
+      // Keys only: rows carry customer names and emails. Debug builds only.
+      if (kDebugMode) {
+        debugPrint(
+          '[EARNINGS] Skipped unreadable earnings row: '
+          '${row is Map ? 'keys=${row.keys.toList()}' : row.runtimeType}',
+        );
+      }
       continue;
     }
     rows.add(parsed);

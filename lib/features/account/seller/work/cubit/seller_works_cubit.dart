@@ -1,3 +1,4 @@
+import 'package:snip_fair/core/errors/domain_error.dart';
 import 'package:bloc/bloc.dart';
 import 'package:formz/formz.dart';
 import 'package:equatable/equatable.dart';
@@ -98,7 +99,6 @@ class SellerWorksCubit extends Cubit<SellerWorksState> {
   }
 
   void onSelectImages(List<String> filePaths) {
-    print('filePaths: $filePaths');
     emit(state.copyWith(workFilePaths: [...state.workFilePaths, ...filePaths]));
   }
 
@@ -175,7 +175,12 @@ class SellerWorksCubit extends Cubit<SellerWorksState> {
         getWorkList();
       },
       failure: (error) {
-        Fluttertoast.showToast(msg: 'Failed to delete work item: $error');
+        Fluttertoast.showToast(
+          msg: DomainError.from(
+            error,
+            fallback: "Couldn't delete this work item. Please try again.",
+          ).message,
+        );
         emit(state.copyWith(deleteWorkState: ProcessState.error(error)));
       },
     );

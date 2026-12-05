@@ -10,6 +10,7 @@ import 'package:snip_fair/core/presentation/widgets/modal_pill.dart';
 import 'package:snip_fair/core/presentation/theme/app_textstyle.dart';
 import 'package:very_good_infinite_list/very_good_infinite_list.dart';
 import 'package:snip_fair/core/presentation/widgets/custom_appbar.dart';
+import 'package:snip_fair/core/presentation/widgets/list_load_error.dart';
 import 'package:snip_fair/core/presentation/widgets/buttons/custom_button.dart';
 import 'package:snip_fair/core/presentation/widgets/custom_text_field.dart';
 import 'package:snip_fair/features/account/customer/profile_management/cubit/customer_profile_mgt_cubit.dart';
@@ -87,38 +88,56 @@ class CustomerWalletScreen extends StatelessWidget {
                           ),
                           12.verticalSpace,
                           Expanded(
-                            child: InfiniteList(
-                              shrinkWrap: true,
-                              emptyBuilder: (context) => const Center(
-                                child: AppText(
-                                  text: 'No transactions found',
-                                ),
-                              ),
-                              centerEmpty: true,
-                              centerLoading: true,
-                              onFetchData: () {
-                                cubit.getWalletTransactions(loadMore: true);
-                              },
-                              hasReachedMax: cubit.state
-                                  .transactionsPaginationData.hasReachedMax,
-                              loadingBuilder: (context) => const Center(
-                                child: CircularProgressIndicator(),
-                              ),
-                              isLoading:
-                                  cubit.state.transactionsState.isLoading ||
-                                      cubit.state.transactionsPaginationData
-                                          .isLoadingMore,
-                              itemCount:
-                                  cubit.state.transactionsState.data?.length ??
-                                      0,
-                              separatorBuilder: (context, index) =>
-                                  8.verticalSpace,
-                              itemBuilder: (context, index) {
-                                final transaction =
-                                    cubit.state.transactionsState.data![index];
-                                return CustomerTransactionTile(transaction: transaction);
-                              },
-                            ),
+                            child: cubit.state.transactionsState.hasError &&
+                                    (cubit.state.transactionsState.data
+                                            ?.isEmpty ??
+                                        true)
+                                // A failed load is not "no transactions".
+                                ? ListLoadError(
+                                    key: const Key('wallet_transactions_error'),
+                                    title: "Couldn't load your transactions",
+                                    error: cubit.state.transactionsState.error,
+                                    // The screen's scroll view carries the
+                                    // pull-to-refresh.
+                                    scrollable: false,
+                                    onRetry: cubit.getWalletTransactions,
+                                  )
+                                : InfiniteList(
+                                    shrinkWrap: true,
+                                    emptyBuilder: (context) => const Center(
+                                      child: AppText(
+                                        text: 'No transactions found',
+                                      ),
+                                    ),
+                                    centerEmpty: true,
+                                    centerLoading: true,
+                                    onFetchData: () {
+                                      cubit.getWalletTransactions(
+                                          loadMore: true);
+                                    },
+                                    hasReachedMax: cubit
+                                        .state
+                                        .transactionsPaginationData
+                                        .hasReachedMax,
+                                    loadingBuilder: (context) => const Center(
+                                      child: CircularProgressIndicator(),
+                                    ),
+                                    isLoading: cubit.state.transactionsState
+                                            .isLoading ||
+                                        cubit.state.transactionsPaginationData
+                                            .isLoadingMore,
+                                    itemCount: cubit.state.transactionsState
+                                            .data?.length ??
+                                        0,
+                                    separatorBuilder: (context, index) =>
+                                        8.verticalSpace,
+                                    itemBuilder: (context, index) {
+                                      final transaction = cubit
+                                          .state.transactionsState.data![index];
+                                      return CustomerTransactionTile(
+                                          transaction: transaction);
+                                    },
+                                  ),
                           ),
                         ],
                       ),

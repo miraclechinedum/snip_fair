@@ -1,5 +1,5 @@
+import 'package:snip_fair/core/errors/domain_error.dart';
 import 'package:flutter/material.dart';
-import 'package:snip_fair/core/errors/exception/remote_exception.dart';
 import 'package:snip_fair/core/presentation/widgets/dialogs.dart';
 import 'package:snip_fair/core/utils/app_helper.dart';
 import 'package:snip_fair/core/utils/base/process_state.dart';
@@ -40,15 +40,8 @@ abstract final class AccountClosure {
       'again, or contact support@snipfair.com.';
 
   /// The server's explanation when it has one, otherwise a safe fallback.
-  static String errorMessage(Object? error) {
-    if (error is RemoteException) {
-      final message = error.errorResponse?.message;
-      if (message != null && message.trim().isNotEmpty) {
-        return message;
-      }
-    }
-    return _fallback;
-  }
+  static String errorMessage(Object? error) =>
+      DomainError.from(error, fallback: _fallback).message;
 
   /// Shows the outcome of a closure request. Never logs out and never
   /// says "deleted".

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:snip_fair/core/domain/entities/checkout_payment/checkout_payment_data.dart';
@@ -96,7 +97,9 @@ class _PaymentWebViewWidgetState extends State<PaymentWebViewWidget> {
             return NavigationDecision.navigate;
           },
           onWebResourceError: (WebResourceError error) {
-            debugPrint('WebView error: ${error.description}');
+            if (kDebugMode) {
+              debugPrint('WebView error: ${error.description}');
+            }
           },
         ),
       );

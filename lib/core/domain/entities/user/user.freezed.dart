@@ -52,6 +52,12 @@ mixin _$User {
   @JsonKey(name: 'stylist_profile')
   StylistProfile? get stylistProfile;
 
+  /// Own payload only: `unverified|pending|processing|verified|...`.
+  @JsonKey(name: 'identity_status')
+  String? get identityStatus;
+  @JsonKey(name: 'identity_verified_at')
+  DateTime? get identityVerifiedAt;
+
   /// Create a copy of User
   /// with the given fields replaced by the non-null parameter values.
   @JsonKey(includeFromJson: false, includeToJson: false)
@@ -103,7 +109,11 @@ mixin _$User {
                 other.availability == availability) &&
             const DeepCollectionEquality().equals(other.plan, plan) &&
             (identical(other.stylistProfile, stylistProfile) ||
-                other.stylistProfile == stylistProfile));
+                other.stylistProfile == stylistProfile) &&
+            (identical(other.identityStatus, identityStatus) ||
+                other.identityStatus == identityStatus) &&
+            (identical(other.identityVerifiedAt, identityVerifiedAt) ||
+                other.identityVerifiedAt == identityVerifiedAt));
   }
 
   @JsonKey(includeFromJson: false, includeToJson: false)
@@ -134,12 +144,14 @@ mixin _$User {
         subscriptionStatus,
         availability,
         const DeepCollectionEquality().hash(plan),
-        stylistProfile
+        stylistProfile,
+        identityStatus,
+        identityVerifiedAt
       ]);
 
   @override
   String toString() {
-    return 'User(id: $id, name: $name, firstName: $firstName, lastName: $lastName, email: $email, emailVerifiedAt: $emailVerifiedAt, phoneVerifiedAt: $phoneVerifiedAt, phone: $phone, country: $country, bio: $bio, type: $type, role: $role, avatar: $avatar, lastLoginAt: $lastLoginAt, status: $status, createdAt: $createdAt, updatedAt: $updatedAt, deletedAt: $deletedAt, balance: $balance, isFeatured: $isFeatured, useLocation: $useLocation, subscriptionStatus: $subscriptionStatus, availability: $availability, plan: $plan, stylistProfile: $stylistProfile)';
+    return 'User(id: $id, name: $name, firstName: $firstName, lastName: $lastName, email: $email, emailVerifiedAt: $emailVerifiedAt, phoneVerifiedAt: $phoneVerifiedAt, phone: $phone, country: $country, bio: $bio, type: $type, role: $role, avatar: $avatar, lastLoginAt: $lastLoginAt, status: $status, createdAt: $createdAt, updatedAt: $updatedAt, deletedAt: $deletedAt, balance: $balance, isFeatured: $isFeatured, useLocation: $useLocation, subscriptionStatus: $subscriptionStatus, availability: $availability, plan: $plan, stylistProfile: $stylistProfile, identityStatus: $identityStatus, identityVerifiedAt: $identityVerifiedAt)';
   }
 }
 
@@ -173,7 +185,9 @@ abstract mixin class $UserCopyWith<$Res> {
       @JsonKey(name: 'subscription_status') String? subscriptionStatus,
       bool? availability,
       dynamic plan,
-      @JsonKey(name: 'stylist_profile') StylistProfile? stylistProfile});
+      @JsonKey(name: 'stylist_profile') StylistProfile? stylistProfile,
+      @JsonKey(name: 'identity_status') String? identityStatus,
+      @JsonKey(name: 'identity_verified_at') DateTime? identityVerifiedAt});
 
   $StylistProfileCopyWith<$Res>? get stylistProfile;
 }
@@ -215,6 +229,8 @@ class _$UserCopyWithImpl<$Res> implements $UserCopyWith<$Res> {
     Object? availability = freezed,
     Object? plan = freezed,
     Object? stylistProfile = freezed,
+    Object? identityStatus = freezed,
+    Object? identityVerifiedAt = freezed,
   }) {
     return _then(_self.copyWith(
       id: freezed == id
@@ -317,6 +333,14 @@ class _$UserCopyWithImpl<$Res> implements $UserCopyWith<$Res> {
           ? _self.stylistProfile
           : stylistProfile // ignore: cast_nullable_to_non_nullable
               as StylistProfile?,
+      identityStatus: freezed == identityStatus
+          ? _self.identityStatus
+          : identityStatus // ignore: cast_nullable_to_non_nullable
+              as String?,
+      identityVerifiedAt: freezed == identityVerifiedAt
+          ? _self.identityVerifiedAt
+          : identityVerifiedAt // ignore: cast_nullable_to_non_nullable
+              as DateTime?,
     ));
   }
 
@@ -451,7 +475,10 @@ extension UserPatterns on User {
             @JsonKey(name: 'subscription_status') String? subscriptionStatus,
             bool? availability,
             dynamic plan,
-            @JsonKey(name: 'stylist_profile') StylistProfile? stylistProfile)?
+            @JsonKey(name: 'stylist_profile') StylistProfile? stylistProfile,
+            @JsonKey(name: 'identity_status') String? identityStatus,
+            @JsonKey(name: 'identity_verified_at')
+            DateTime? identityVerifiedAt)?
         $default, {
     required TResult orElse(),
   }) {
@@ -483,7 +510,9 @@ extension UserPatterns on User {
             _that.subscriptionStatus,
             _that.availability,
             _that.plan,
-            _that.stylistProfile);
+            _that.stylistProfile,
+            _that.identityStatus,
+            _that.identityVerifiedAt);
       case _:
         return orElse();
     }
@@ -529,7 +558,9 @@ extension UserPatterns on User {
             @JsonKey(name: 'subscription_status') String? subscriptionStatus,
             bool? availability,
             dynamic plan,
-            @JsonKey(name: 'stylist_profile') StylistProfile? stylistProfile)
+            @JsonKey(name: 'stylist_profile') StylistProfile? stylistProfile,
+            @JsonKey(name: 'identity_status') String? identityStatus,
+            @JsonKey(name: 'identity_verified_at') DateTime? identityVerifiedAt)
         $default,
   ) {
     final _that = this;
@@ -560,7 +591,9 @@ extension UserPatterns on User {
             _that.subscriptionStatus,
             _that.availability,
             _that.plan,
-            _that.stylistProfile);
+            _that.stylistProfile,
+            _that.identityStatus,
+            _that.identityVerifiedAt);
     }
   }
 
@@ -603,7 +636,10 @@ extension UserPatterns on User {
             @JsonKey(name: 'subscription_status') String? subscriptionStatus,
             bool? availability,
             dynamic plan,
-            @JsonKey(name: 'stylist_profile') StylistProfile? stylistProfile)?
+            @JsonKey(name: 'stylist_profile') StylistProfile? stylistProfile,
+            @JsonKey(name: 'identity_status') String? identityStatus,
+            @JsonKey(name: 'identity_verified_at')
+            DateTime? identityVerifiedAt)?
         $default,
   ) {
     final _that = this;
@@ -634,7 +670,9 @@ extension UserPatterns on User {
             _that.subscriptionStatus,
             _that.availability,
             _that.plan,
-            _that.stylistProfile);
+            _that.stylistProfile,
+            _that.identityStatus,
+            _that.identityVerifiedAt);
       case _:
         return null;
     }
@@ -669,7 +707,9 @@ class _User implements User {
       @JsonKey(name: 'subscription_status') this.subscriptionStatus,
       this.availability,
       this.plan,
-      @JsonKey(name: 'stylist_profile') this.stylistProfile});
+      @JsonKey(name: 'stylist_profile') this.stylistProfile,
+      @JsonKey(name: 'identity_status') this.identityStatus,
+      @JsonKey(name: 'identity_verified_at') this.identityVerifiedAt});
   factory _User.fromJson(Map<String, dynamic> json) => _$UserFromJson(json);
 
   @override
@@ -735,6 +775,14 @@ class _User implements User {
   @JsonKey(name: 'stylist_profile')
   final StylistProfile? stylistProfile;
 
+  /// Own payload only: `unverified|pending|processing|verified|...`.
+  @override
+  @JsonKey(name: 'identity_status')
+  final String? identityStatus;
+  @override
+  @JsonKey(name: 'identity_verified_at')
+  final DateTime? identityVerifiedAt;
+
   /// Create a copy of User
   /// with the given fields replaced by the non-null parameter values.
   @override
@@ -791,7 +839,11 @@ class _User implements User {
                 other.availability == availability) &&
             const DeepCollectionEquality().equals(other.plan, plan) &&
             (identical(other.stylistProfile, stylistProfile) ||
-                other.stylistProfile == stylistProfile));
+                other.stylistProfile == stylistProfile) &&
+            (identical(other.identityStatus, identityStatus) ||
+                other.identityStatus == identityStatus) &&
+            (identical(other.identityVerifiedAt, identityVerifiedAt) ||
+                other.identityVerifiedAt == identityVerifiedAt));
   }
 
   @JsonKey(includeFromJson: false, includeToJson: false)
@@ -822,12 +874,14 @@ class _User implements User {
         subscriptionStatus,
         availability,
         const DeepCollectionEquality().hash(plan),
-        stylistProfile
+        stylistProfile,
+        identityStatus,
+        identityVerifiedAt
       ]);
 
   @override
   String toString() {
-    return 'User(id: $id, name: $name, firstName: $firstName, lastName: $lastName, email: $email, emailVerifiedAt: $emailVerifiedAt, phoneVerifiedAt: $phoneVerifiedAt, phone: $phone, country: $country, bio: $bio, type: $type, role: $role, avatar: $avatar, lastLoginAt: $lastLoginAt, status: $status, createdAt: $createdAt, updatedAt: $updatedAt, deletedAt: $deletedAt, balance: $balance, isFeatured: $isFeatured, useLocation: $useLocation, subscriptionStatus: $subscriptionStatus, availability: $availability, plan: $plan, stylistProfile: $stylistProfile)';
+    return 'User(id: $id, name: $name, firstName: $firstName, lastName: $lastName, email: $email, emailVerifiedAt: $emailVerifiedAt, phoneVerifiedAt: $phoneVerifiedAt, phone: $phone, country: $country, bio: $bio, type: $type, role: $role, avatar: $avatar, lastLoginAt: $lastLoginAt, status: $status, createdAt: $createdAt, updatedAt: $updatedAt, deletedAt: $deletedAt, balance: $balance, isFeatured: $isFeatured, useLocation: $useLocation, subscriptionStatus: $subscriptionStatus, availability: $availability, plan: $plan, stylistProfile: $stylistProfile, identityStatus: $identityStatus, identityVerifiedAt: $identityVerifiedAt)';
   }
 }
 
@@ -862,7 +916,9 @@ abstract mixin class _$UserCopyWith<$Res> implements $UserCopyWith<$Res> {
       @JsonKey(name: 'subscription_status') String? subscriptionStatus,
       bool? availability,
       dynamic plan,
-      @JsonKey(name: 'stylist_profile') StylistProfile? stylistProfile});
+      @JsonKey(name: 'stylist_profile') StylistProfile? stylistProfile,
+      @JsonKey(name: 'identity_status') String? identityStatus,
+      @JsonKey(name: 'identity_verified_at') DateTime? identityVerifiedAt});
 
   @override
   $StylistProfileCopyWith<$Res>? get stylistProfile;
@@ -905,6 +961,8 @@ class __$UserCopyWithImpl<$Res> implements _$UserCopyWith<$Res> {
     Object? availability = freezed,
     Object? plan = freezed,
     Object? stylistProfile = freezed,
+    Object? identityStatus = freezed,
+    Object? identityVerifiedAt = freezed,
   }) {
     return _then(_User(
       id: freezed == id
@@ -1007,6 +1065,14 @@ class __$UserCopyWithImpl<$Res> implements _$UserCopyWith<$Res> {
           ? _self.stylistProfile
           : stylistProfile // ignore: cast_nullable_to_non_nullable
               as StylistProfile?,
+      identityStatus: freezed == identityStatus
+          ? _self.identityStatus
+          : identityStatus // ignore: cast_nullable_to_non_nullable
+              as String?,
+      identityVerifiedAt: freezed == identityVerifiedAt
+          ? _self.identityVerifiedAt
+          : identityVerifiedAt // ignore: cast_nullable_to_non_nullable
+              as DateTime?,
     ));
   }
 

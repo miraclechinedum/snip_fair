@@ -88,10 +88,15 @@ NotificationDestination resolveNotificationDestination({
     case 'wallet':
     case 'payment':
       return const NotificationDestination(NotificationDestinationKind.wallet);
+    case 'payment_request':
+      // Its type_identifier is the payment request's id (as in pushes), not
+      // a conversation id: open the conversations list.
+      return const NotificationDestination(
+        NotificationDestinationKind.conversationList,
+      );
     case 'conversation':
     case 'chat':
     case 'message':
-    case 'payment_request':
       if (id == null) {
         return const NotificationDestination(
           NotificationDestinationKind.conversationList,

@@ -1,3 +1,4 @@
+import 'package:snip_fair/core/errors/domain_error.dart';
 import 'package:snip_fair/features/account/shared/account_closure.dart';
 import 'package:iconsax/iconsax.dart';
 import 'package:flutter/material.dart';
@@ -38,7 +39,7 @@ class SellerProfileManagementScreen extends StatelessWidget {
               AppHelper.showAppDialog<void>(
                 context,
                 OnFailDialogContent(
-                  subtext: state.updateAvatarState.error!.toString(),
+                  subtext: DomainError.from(state.updateAvatarState.error, fallback: 'Upload failed. Please try again.').message,
                   onDoneCallback: (_) {},
                 ),
               );
@@ -76,7 +77,7 @@ class SellerProfileManagementScreen extends StatelessWidget {
               AppHelper.showAppDialog<void>(
                 context,
                 OnFailDialogContent(
-                  subtext: state.updateBannerState.error!.toString(),
+                  subtext: DomainError.from(state.updateBannerState.error, fallback: 'Upload failed. Please try again.').message,
                   onDoneCallback: (_) {},
                 ),
               );
@@ -140,16 +141,17 @@ class SellerProfileManagementScreen extends StatelessWidget {
                                   if (profileCompleteness == null) {
                                     return const SizedBox();
                                   }
-                                  final isProfileComplete = AppHelper.isStylistProfileComplete(
+                                  if (AppHelper.isStylistVerificationComplete(
                                     profileCompleteness,
-                                  );
-                                  if (isProfileComplete) {
+                                    state.stylistAccount,
+                                  )) {
                                     return const SizedBox();
                                   }
                                   return Padding(
                                     padding: const EdgeInsets.only(bottom: 12),
                                     child: SellerProfileCompletedCompactView(
                                       profileCompleteness: profileCompleteness,
+                                      account: state.stylistAccount,
                                     ),
                                   );
                                 },

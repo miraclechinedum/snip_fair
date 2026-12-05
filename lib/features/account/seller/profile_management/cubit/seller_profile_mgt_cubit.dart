@@ -1,9 +1,9 @@
+import 'package:snip_fair/core/errors/domain_error.dart';
 import 'dart:async';
 
 import 'package:bloc/bloc.dart';
 import 'package:equatable/equatable.dart';
 import 'package:fluttertoast/fluttertoast.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:injectable/injectable.dart';
 import 'package:snip_fair/core/domain/entities/geo_place.dart';
 import 'package:snip_fair/core/data/repositories/profile_repository.dart';
@@ -12,34 +12,65 @@ import 'package:snip_fair/core/domain/entities/stylist_profile_details/stylist_p
 import 'package:snip_fair/core/domain/entities/stylist_account/stylist_account_status.dart';
 import 'package:snip_fair/core/domain/entities/stylist_stats/stylist_stats.dart';
 import 'package:snip_fair/core/network/api_result.dart';
-import 'package:snip_fair/core/services/notification_service.dart';
+import 'package:snip_fair/core/services/app_refresh_bus.dart';
+import 'package:snip_fair/core/services/session_status_holder.dart';
 import 'package:snip_fair/core/utils/base/process_state.dart';
+import 'package:snip_fair/core/utils/profile_photo_picker.dart';
 
 part 'seller_profile_mgt_state.dart';
 
 @Injectable()
 class SellerProfileMgtCubit extends Cubit<SellerProfileMgtState> {
-  SellerProfileMgtCubit(this._profileRepository)
-      : super(const SellerProfileMgtState.initial()) {
-    _notifSub = NotificationService.instance.updates.listen((data) {
-      final type = data['type'] as String?;
-      // Backend fires this when an admin approves the stylist. The approval
-      // handler already sets `status='approved'` and `is_available=true`
-      // server-side, so we just silently re-fetch the profile to pick up the
-      // new values — the availability toggle and status card update on their
-      // own without any UI action from the user.
-      if (type == 'stylist_approved') {
-        getProfileDetails(true);
+  SellerProfileMgtCubit(
+    this._profileRepository, {
+    AppRefreshBus? refreshBus,
+    SessionStatusHolder? sessionStatus,
+  })  : _sessionStatus = sessionStatus,
+        super(const SellerProfileMgtState.initial()) {
+    // A `stylist_approved` / `identity` push maps to the profile topic: the
+    // approval handler already set `status='approved'` and
+    // `is_available=true` server-side, so a silent re-fetch updates the
+    // availability toggle and status card without any UI action.
+    _profileRefresh = CoalescedRefresh(() async {
+      if (!_mayRefresh) return;
+      await getProfileDetails(true);
+    });
+    _statsRefresh = CoalescedRefresh(() async {
+      if (!_mayRefresh) return;
+      await getStats();
+    });
+    _refreshSub = (refreshBus ?? registeredRefreshBus)?.stream.listen((topic) {
+      switch (topic.kind) {
+        case RefreshKind.profile:
+          _profileRefresh.request();
+        case RefreshKind.dashboard:
+        case RefreshKind.earnings:
+          _statsRefresh.request();
+        // ignore: no_default_cases
+        default:
+          break;
       }
     });
   }
 
   final ProfileRepository _profileRepository;
-  StreamSubscription<Map<String, dynamic>>? _notifSub;
+  final SessionStatusHolder? _sessionStatus;
+  late final CoalescedRefresh _profileRefresh;
+  late final CoalescedRefresh _statsRefresh;
+  StreamSubscription<RefreshTopic>? _refreshSub;
+
+  /// Stylist data only, and never after close.
+  bool get _mayRefresh {
+    if (isClosed) return false;
+    final session = _sessionStatus ?? registeredSessionStatus;
+    return session == null || session.isStylist;
+  }
 
   @override
-  Future<void> close() {
-    _notifSub?.cancel();
+  Future<void> close() async {
+    await _refreshSub?.cancel();
+    _profileRefresh.dispose();
+    _statsRefresh.dispose();
     return super.close();
   }
 
@@ -119,7 +150,10 @@ class SellerProfileMgtCubit extends Cubit<SellerProfileMgtState> {
   }
 
   Future<void> getStats() async {
-    emit(state.copyWith(stylistStats: const ProcessState.loading()));
+    // A refresh keeps the figures on screen (no blank "....." and no false
+    // "R0" if it fails): loading and error carry the previous data.
+    final previous = state.stylistStats.data;
+    emit(state.copyWith(stylistStats: ProcessState.loading(previous)));
 
     final result = await _profileRepository.getStylistStats();
     await result.when(
@@ -129,7 +163,7 @@ class SellerProfileMgtCubit extends Cubit<SellerProfileMgtState> {
         );
       },
       failure: (error) {
-        emit(state.copyWith(stylistStats: ProcessState.error(error)));
+        emit(state.copyWith(stylistStats: ProcessState.error(error, previous)));
       },
     );
   }
@@ -181,19 +215,22 @@ class SellerProfileMgtCubit extends Cubit<SellerProfileMgtState> {
     final result = await _profileRepository.updateAvailability(
       isAvailable: isAvailable,
     );
-    result.when(
-      success: (stats) {
+    await result.when(
+      success: (stats) async {
         emit(
           state.copyWith(
             updateAvailabilityState: const ProcessState.success(true),
           ),
         );
-        getProfileDetails(true);
+        await getProfileDetails(true);
       },
-      failure: (error) {
+      failure: (error) async {
         emit(
           state.copyWith(updateAvailabilityState: ProcessState.error(error)),
         );
+        // The backend refused: re-read what it actually stored (the toggle
+        // and the account status show that, never the requested value).
+        await getProfileDetails(true);
       },
     );
   }
@@ -201,23 +238,31 @@ class SellerProfileMgtCubit extends Cubit<SellerProfileMgtState> {
   Future<void> pickAndUploadAvatar() async {
     final imagePath = await _pickImage();
     if (imagePath == null) return;
+    await uploadAvatar(imagePath);
+  }
+
+  /// Uploads [imagePath] as the profile picture. Reports success only after
+  /// the backend accepted it and the refreshed profile has been loaded.
+  Future<void> uploadAvatar(String imagePath) async {
     emit(state.copyWith(updateAvatarState: const ProcessState.loading()));
-    unawaited(Fluttertoast.showToast(msg: 'Uploading...'));
+    unawaited(_toast('Uploading...'));
     final response = await _profileRepository.updateAvatar(imagePath);
-    response.when(
-      success: (data) {
-        getProfileDetails(true);
+    await response.when(
+      success: (data) async {
+        // Success only once the refreshed profile (checklist, percentage,
+        // status) from the backend is in.
+        await getProfileDetails(true);
         emit(
           state.copyWith(
             updateAvatarState: const ProcessState.success(true),
           ),
         );
       },
-      failure: (error) {
+      failure: (error) async {
         emit(
           state.copyWith(
             updateAvatarState: ProcessState.error(
-              error.errorResponse?.message ?? 'Upload failed',
+              DomainError.from(error, fallback: 'Upload failed').message,
             ),
           ),
         );
@@ -228,23 +273,28 @@ class SellerProfileMgtCubit extends Cubit<SellerProfileMgtState> {
   Future<void> pickAndUploadBanner() async {
     final imagePath = await _pickImage();
     if (imagePath == null) return;
+    await uploadBanner(imagePath);
+  }
+
+  /// Uploads [imagePath] as the profile banner (see [uploadAvatar]).
+  Future<void> uploadBanner(String imagePath) async {
     emit(state.copyWith(updateBannerState: const ProcessState.loading()));
-    unawaited(Fluttertoast.showToast(msg: 'Uploading...'));
+    unawaited(_toast('Uploading...'));
     final response = await _profileRepository.updateBanner(imagePath);
-    response.when(
-      success: (data) {
-        getProfileDetails(true);
+    await response.when(
+      success: (data) async {
+        await getProfileDetails(true);
         emit(
           state.copyWith(
             updateBannerState: const ProcessState.success(true),
           ),
         );
       },
-      failure: (error) {
+      failure: (error) async {
         emit(
           state.copyWith(
             updateBannerState: ProcessState.error(
-              error.errorResponse?.message ?? 'Upload failed',
+              DomainError.from(error, fallback: 'Upload failed').message,
             ),
           ),
         );
@@ -252,10 +302,15 @@ class SellerProfileMgtCubit extends Cubit<SellerProfileMgtState> {
     );
   }
 
-  Future<String?> _pickImage() async {
-    final result = await ImagePicker().pickImage(source: ImageSource.gallery);
-    return result?.path;
+  /// Toasts need the platform plugin; a failure to show one never fails an
+  /// upload (and keeps the cubit usable in tests).
+  Future<void> _toast(String msg) async {
+    try {
+      await Fluttertoast.showToast(msg: msg);
+    } catch (_) {}
   }
+
+  Future<String?> _pickImage() => pickProfilePhoto();
 
   Future<void> updateLocationConsent({required bool consentGiven}) async {
     await _profileRepository.updateLocationConsent(consentGiven);

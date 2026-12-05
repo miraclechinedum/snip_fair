@@ -1,3 +1,5 @@
+// ignore_for_file: invalid_annotation_target
+
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:snip_fair/core/domain/entities/stylist_profile/stylist_profile.dart';
 
@@ -32,6 +34,9 @@ sealed class User with _$User {
     bool? availability,
     dynamic plan,
     @JsonKey(name: 'stylist_profile') StylistProfile? stylistProfile,
+    /// Own payload only: `unverified|pending|processing|verified|...`.
+    @JsonKey(name: 'identity_status') String? identityStatus,
+    @JsonKey(name: 'identity_verified_at') DateTime? identityVerifiedAt,
   }) = _User;
 
   factory User.fromJson(Map<String, dynamic> json) => _$UserFromJson(json);

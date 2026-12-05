@@ -82,11 +82,11 @@
 		</dict>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Snipfair needs access to the camera to take photos.</string>
+	<string>Snipfair uses the camera to take photos and, if you choose, for a live selfie check that confirms a real person is using your account.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Snipfair needs access to location when open, to show you stylists around your location.</string>
+	<string>Snipfair uses your location only while the app is open: to show stylists near you, and — if you choose to turn it on — to share your location with the other person during an in-progress appointment. Snipfair does not track your location in the background.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Snipfair needs access to location when open, to show you stylists around your location.</string>
+	<string>Snipfair uses your location while the app is open: to show stylists near you, and — only if you choose to turn it on — to share your location with the other person during an in-progress appointment.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Snipfair needs access to the photo library to select photos.</string>
 	<key>NSUserTrackingUsageDescription</key>
@@ -96,7 +96,6 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>
-		<string>fetch</string>
 	</array>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>

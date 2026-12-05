@@ -118,6 +118,7 @@ class SellerProfileVerificationCubit extends Cubit<SellerProfileVerificationStat
       businessName: state.businessName.value,
       socials: state.socials,
     );
+    if (isClosed) return;
     response.when(
       success: (data) {
         emit(state.copyWith(submitState: const ProcessState.success(true)));
@@ -138,6 +139,7 @@ class SellerProfileVerificationCubit extends Cubit<SellerProfileVerificationStat
       // re-uploads or replaces them.
       medias: state.worksChanged ? state.pastWorksFilePaths : null,
     );
+    if (isClosed) return;
     response.when(
       success: (data) {
         emit(state.copyWith(submitState: const ProcessState.success(true)));

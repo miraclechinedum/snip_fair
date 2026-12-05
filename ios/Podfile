@@ -1,13 +1,25 @@
 # Uncomment this line to define a global platform for your project
-platform :ios, '13.0'
+# 15.0: required by the Veris Capture SDK (face liveness).
+platform :ios, '15.0'
 
 # CocoaPods analytics sends network stats synchronously affecting flutter build latency.
 ENV['COCOAPODS_DISABLE_STATS'] = 'true'
 
+# Every Xcode configuration is flavored (Debug-development, ...). CocoaPods
+# builds any configuration it is not told about as :release, so list them all.
 project 'Runner', {
   'Debug' => :debug,
   'Profile' => :release,
   'Release' => :release,
+  'Debug-development' => :debug,
+  'Debug-staging' => :debug,
+  'Debug-production' => :debug,
+  'Profile-development' => :release,
+  'Profile-staging' => :release,
+  'Profile-production' => :release,
+  'Release-development' => :release,
+  'Release-staging' => :release,
+  'Release-production' => :release,
 }
 
 def flutter_root

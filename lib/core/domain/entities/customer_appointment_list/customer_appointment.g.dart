@@ -6,9 +6,10 @@ part of 'customer_appointment.dart';
 // JsonSerializableGenerator
 // **************************************************************************
 
-CustomerAppointment _$CustomerAppointmentFromJson(Map<String, dynamic> json) => CustomerAppointment(
+CustomerAppointment _$CustomerAppointmentFromJson(Map<String, dynamic> json) =>
+    CustomerAppointment(
       id: (json['id'] as num?)?.toInt(),
-      stylistId: json['stylist_id'] as String?,
+      stylistId: toStringOrNull(json['stylist_id']),
       customerId: json['customer_id'],
       bookingId: json['booking_id'],
       portfolioId: json['portfolio_id'],
@@ -19,8 +20,12 @@ CustomerAppointment _$CustomerAppointmentFromJson(Map<String, dynamic> json) => 
       completionCode: json['completion_code'] as String?,
       status: json['status'] as String?,
       deletedAt: json['deleted_at'],
-      createdAt: json['created_at'] == null ? null : DateTime.parse(json['created_at'] as String),
-      updatedAt: json['updated_at'] == null ? null : DateTime.parse(json['updated_at'] as String),
+      createdAt: json['created_at'] == null
+          ? null
+          : DateTime.parse(json['created_at'] as String),
+      updatedAt: json['updated_at'] == null
+          ? null
+          : DateTime.parse(json['updated_at'] as String),
       appointmentDate: json['appointment_date'] as String?,
       appointmentTime: json['appointment_time'] as String?,
       stylistNote: json['stylist_note'],
@@ -39,11 +44,19 @@ CustomerAppointment _$CustomerAppointmentFromJson(Map<String, dynamic> json) => 
           ? null
           : Customer.fromJson(json['customer'] as Map<String, dynamic>),
       distanceFromStylist: json['distance_from_stylist'] as String?,
-      tipAmount: json['tip_amount'] == null ? null : double.parse(json['tip_amount'].toString()),
-      tippedAt: json['tipped_at'] == null ? null : DateTime.parse(json['tipped_at'] as String),
+      tipAmount: _doubleOrNull(json['tip_amount']),
+      tippedAt: json['tipped_at'] == null
+          ? null
+          : DateTime.parse(json['tipped_at'] as String),
+      lifecycle: lifecycleFromJson(json['lifecycle']),
+      counterpartyIdentityVerified:
+          parseFlexibleBool(json['counterparty_identity_verified']),
+      counterpartyBlockState: json['counterparty_block_state'] as String?,
     );
 
-Map<String, dynamic> _$CustomerAppointmentToJson(CustomerAppointment instance) => <String, dynamic>{
+Map<String, dynamic> _$CustomerAppointmentToJson(
+        CustomerAppointment instance) =>
+    <String, dynamic>{
       'id': instance.id,
       'stylist_id': instance.stylistId,
       'customer_id': instance.customerId,
@@ -70,4 +83,7 @@ Map<String, dynamic> _$CustomerAppointmentToJson(CustomerAppointment instance) =
       'distance_from_stylist': instance.distanceFromStylist,
       'tip_amount': instance.tipAmount,
       'tipped_at': instance.tippedAt?.toIso8601String(),
+      'lifecycle': lifecycleToJson(instance.lifecycle),
+      'counterparty_identity_verified': instance.counterpartyIdentityVerified,
+      'counterparty_block_state': instance.counterpartyBlockState,
     };

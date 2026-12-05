@@ -7,9 +7,31 @@ class VersionChecker {
   static const String minVersionKeyAndroid = 'min_required_version_android';
   static const String minVersionKeyIOS = 'min_required_version_ios';
 
+  /// Bounds a Remote Config fetch (the SDK default is 60 s).
+  static const fetchTimeout = Duration(seconds: 6);
+
+  /// How often Remote Config may be fetched again (cached values are used
+  /// in between).
+  static const minimumFetchInterval = Duration(hours: 1);
+
+  /// Debug console only; release builds never print Remote Config values.
   static void _log(String message) {
-    print(message);
+    if (kDebugMode) debugPrint(message);
     developer.log(message, name: 'VersionChecker');
+  }
+
+  /// Applies [fetchTimeout] / [minimumFetchInterval]. Never throws.
+  static Future<void> _configure(FirebaseRemoteConfig remoteConfig) async {
+    try {
+      await remoteConfig.setConfigSettings(
+        RemoteConfigSettings(
+          fetchTimeout: fetchTimeout,
+          minimumFetchInterval: minimumFetchInterval,
+        ),
+      );
+    } catch (e) {
+      _log('Remote Config settings not applied: $e');
+    }
   }
 
   static int _compareVersionStrings(String a, String b) {
@@ -38,14 +60,10 @@ class VersionChecker {
     try {
       final remoteConfig = FirebaseRemoteConfig.instance;
 
+      await _configure(remoteConfig);
       _log('Fetching Remote Config...');
       final activated = await remoteConfig.fetchAndActivate();
-      _log('✅ Remote Config fetched and activated: activated=$activated');
-
-      _log('Remote Config values:');
-      remoteConfig.getAll().forEach((key, value) {
-        _log('  $key = ${value.asString()} (source=${value.source})');
-      });
+      _log('Remote Config fetched and activated: activated=$activated');
 
       final info = await PackageInfo.fromPlatform();
       final String buildNumber = info.buildNumber;
@@ -86,15 +104,20 @@ class VersionChecker {
       _log('Update Required: $updateRequired (Current <$minVersionString)');
       return updateRequired;
     } catch (e, stackTrace) {
-      _log('❌ Error during version check: $e');
-      developer.log('❌ Error during version check: $e',
-          name: 'VersionChecker', error: e, stackTrace: stackTrace);
+      _log('Error during version check: $e');
+      developer.log(
+        'Error during version check',
+        name: 'VersionChecker',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return false;
     }
   }
 
   static Future<String> getMinRequiredVersion() async {
     final remoteConfig = FirebaseRemoteConfig.instance;
+    await _configure(remoteConfig);
     await remoteConfig.fetchAndActivate();
     if (defaultTargetPlatform == TargetPlatform.iOS) {
       return remoteConfig.getString(minVersionKeyIOS);

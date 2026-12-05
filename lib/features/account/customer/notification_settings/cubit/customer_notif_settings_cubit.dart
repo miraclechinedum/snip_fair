@@ -30,6 +30,7 @@ class CustomerNotifSettingsCubit extends Cubit<CustomerNotifSettingsState> {
     final result = await _profileRepository.updateCustomerNotificationSettings(
       state.notificationSettings!,
     );
+    if (isClosed) return;
 
     await result.when(
       success: (_) async {

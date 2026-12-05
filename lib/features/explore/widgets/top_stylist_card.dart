@@ -1,3 +1,4 @@
+import 'package:snip_fair/core/presentation/widgets/verified_badge.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:iconsax/iconsax.dart';
 import 'package:flutter/material.dart';
@@ -54,9 +55,12 @@ class TopStylistCard extends StatelessWidget {
                             top: Radius.circular(12),
                           ),
                           child: CachedNetworkImage(
-                            imageUrl: seller.stylistProfile?.banner?.completeImagePath() ?? '',
+                            imageUrl: seller.stylistProfile?.banner
+                                    ?.completeImagePath() ??
+                                '',
                             fit: BoxFit.cover,
-                            placeholder: (context, url) => Assets.images.loading.image(
+                            placeholder: (context, url) =>
+                                Assets.images.loading.image(
                               fit: BoxFit.cover,
                             ),
                             errorWidget: (context, url, error) {
@@ -158,7 +162,8 @@ class TopStylistCard extends StatelessWidget {
                   child: Container(
                     decoration: const BoxDecoration(
                       color: Colors.white,
-                      borderRadius: BorderRadius.vertical(bottom: Radius.circular(12)),
+                      borderRadius:
+                          BorderRadius.vertical(bottom: Radius.circular(12)),
                     ),
                     padding: const EdgeInsets.all(8),
                     child: Row(
@@ -168,13 +173,24 @@ class TopStylistCard extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              AppText(
-                                text: seller.name ?? 'N/A',
-                                fontWeight: FontWeight.w500,
-                                fontSize: 16,
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: AppText(
+                                      text: seller.name ?? 'N/A',
+                                      fontWeight: FontWeight.w500,
+                                      fontSize: 16,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  VerifiedBadge(
+                                      verified: seller.identityVerified,
+                                      size: 16),
+                                ],
                               ),
                               AppText(
-                                text: seller.stylistProfile?.businessName ?? 'N/A',
+                                text: seller.stylistProfile?.businessName ??
+                                    'N/A',
                                 fontSize: 12,
                                 color: AppColors.primaryColor,
                                 fontWeight: FontWeight.w600,

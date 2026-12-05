@@ -10,10 +10,13 @@ import 'package:snip_fair/core/di/injector.dart';
 import 'package:snip_fair/core/domain/entities/customer_appointment_list/customer_appointment.dart';
 import 'package:snip_fair/core/presentation/theme/app_colors.dart';
 import 'package:snip_fair/core/presentation/widgets/app_text.dart';
+import 'package:snip_fair/core/presentation/widgets/list_load_error.dart';
+import 'package:snip_fair/core/presentation/widgets/verified_badge.dart';
 import 'package:snip_fair/core/presentation/widgets/buttons/buttons.dart';
 import 'package:snip_fair/core/routing/routes.gr.dart';
 import 'package:snip_fair/core/utils/app_extensions.dart';
 import 'package:snip_fair/core/utils/app_helper.dart';
+import 'package:snip_fair/core/utils/distance_format.dart';
 import 'package:snip_fair/features/appointments/customer_appointments/cubit/customer_appointments_cubit.dart';
 import 'package:very_good_infinite_list/very_good_infinite_list.dart';
 
@@ -37,44 +40,65 @@ class AppointementsMainScreen extends StatelessWidget {
           final appointments =
               state.appointments.data ?? <CustomerAppointment>[];
 
+          // A failed fetch is an error, never "No Appointments found".
+          final failed = state.appointments.hasError;
+          void retry() =>
+              context.read<CustomerAppointmentsCubit>().getAppointments();
+
           return Column(
             children: [
               if (state.appointments.isLoading) const LinearProgressIndicator(),
+              if (failed && appointments.isNotEmpty)
+                ListRefreshFailedBanner(onRetry: retry),
               Expanded(
-                child: RefreshIndicator(
-                  onRefresh: () async {
-                    context.read<CustomerAppointmentsCubit>().getAppointments();
-                  },
-                  child: InfiniteList(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    emptyBuilder: (context) => const Center(
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 16),
-                        child: AppText(
-                          text: 'No Appointments found',
-                          fontSize: 16,
-                          color: AppColors.grey3,
+                child: failed && appointments.isEmpty
+                    ? RefreshIndicator(
+                        onRefresh: () => context
+                            .read<CustomerAppointmentsCubit>()
+                            .getAppointments(),
+                        child: ListLoadError(
+                          title: "Couldn't load your appointments",
+                          error: state.appointments.error,
+                          onRetry: retry,
+                        ),
+                      )
+                    : RefreshIndicator(
+                        onRefresh: () async {
+                          context
+                              .read<CustomerAppointmentsCubit>()
+                              .getAppointments();
+                        },
+                        child: InfiniteList(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          emptyBuilder: (context) => const Center(
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 16),
+                              child: AppText(
+                                text: 'No Appointments found',
+                                fontSize: 16,
+                                color: AppColors.grey3,
+                              ),
+                            ),
+                          ),
+                          shrinkWrap: true,
+                          centerEmpty: true,
+                          centerLoading: true,
+                          onFetchData: () => context
+                              .read<CustomerAppointmentsCubit>()
+                              .getAppointments(loadMore: true),
+                          hasReachedMax: state.paginationData.hasReachedMax,
+                          isLoading: state.appointments.isLoading ||
+                              state.paginationData.isLoadingMore,
+                          itemBuilder: (context, index) {
+                            return AppointmentCard(
+                              appointment: appointments[index],
+                            );
+                          },
+                          separatorBuilder: (context, index) =>
+                              12.verticalSpace,
+                          itemCount: appointments.length,
                         ),
                       ),
-                    ),
-                    shrinkWrap: true,
-                    centerEmpty: true,
-                    centerLoading: true,
-                    onFetchData: () => context
-                        .read<CustomerAppointmentsCubit>()
-                        .getAppointments(loadMore: true),
-                    hasReachedMax: state.paginationData.hasReachedMax,
-                    isLoading: state.appointments.isLoading ||
-                        state.paginationData.isLoadingMore,
-                    itemBuilder: (context, index) {
-                      return AppointmentCard(
-                        appointment: appointments[index],
-                      );
-                    },
-                    separatorBuilder: (context, index) => 12.verticalSpace,
-                    itemCount: appointments.length,
-                  ),
-                ),
               ),
             ],
           );
@@ -152,11 +176,24 @@ class AppointmentCard extends StatelessWidget {
                                 '',
                         fontWeight: FontWeight.w600,
                       ),
-                      AppText(
-                        text: appointment.stylist?.name ?? '',
-                        color: AppColors.primaryColor,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 12,
+                      Row(
+                        children: [
+                          Flexible(
+                            child: AppText(
+                              text: appointment.stylist?.name ?? '',
+                              color: AppColors.primaryColor,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 12,
+                            ),
+                          ),
+                          4.horizontalSpace,
+                          VerifiedBadge(
+                            size: 14,
+                            verified:
+                                appointment.counterpartyIdentityVerified ??
+                                    appointment.stylist?.identityVerified,
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -186,23 +223,24 @@ class AppointmentCard extends StatelessWidget {
             text: appointment.portfolio?.title ?? '',
             fontWeight: FontWeight.w600,
           ),
-          Row(
-            children: [
-              const Icon(
-                Iconsax.location,
-                size: 15,
-                color: AppColors.grey3,
-              ),
-              4.horizontalSpace,
-              Expanded(
-                child: AppText(
-                  text: appointment.stylist?.country ?? '',
-                  fontSize: 12,
+          if (customerAppointmentLocation(appointment) case final where?)
+            Row(
+              children: [
+                const Icon(
+                  Iconsax.location,
+                  size: 15,
                   color: AppColors.grey3,
                 ),
-              ),
-            ],
-          ),
+                4.horizontalSpace,
+                Expanded(
+                  child: AppText(
+                    text: where,
+                    fontSize: 12,
+                    color: AppColors.grey3,
+                  ),
+                ),
+              ],
+            ),
           Row(
             children: [
               const Icon(
@@ -336,4 +374,16 @@ String _formatAppointmentTime(String? raw) {
       RegExp(r'^(\d{1,2}):(\d{2})(:\d{2}(\.\d+)?)?$').firstMatch(raw.trim());
   if (match == null) return raw;
   return '${match.group(1)!.padLeft(2, '0')}:${match.group(2)}';
+}
+
+/// Where a customer's booking is, for the list: the stylist's distance when
+/// known, else the booking address the customer entered (`service_notes`),
+/// else nothing. (The stylist's `country` is no longer sent with
+/// appointments; never show "null".)
+String? customerAppointmentLocation(CustomerAppointment appointment) {
+  final distance = formatDistanceAway(appointment.distanceFromStylist);
+  if (distance != null) return distance;
+  final address = appointment.serviceNotes?.trim() ?? '';
+  if (address.isEmpty || address.toLowerCase() == 'null') return null;
+  return address;
 }

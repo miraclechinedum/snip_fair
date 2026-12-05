@@ -4,6 +4,7 @@ import 'package:bloc/bloc.dart';
 import 'package:equatable/equatable.dart';
 import 'package:injectable/injectable.dart';
 import 'package:snip_fair/core/network/api_result.dart';
+import 'package:snip_fair/core/services/app_refresh_bus.dart';
 import 'package:snip_fair/core/utils/idempotency_key.dart';
 import 'package:snip_fair/core/utils/preferences/withdrawal_attempt_store.dart';
 import 'package:snip_fair/core/errors/exception/remote_exception.dart';
@@ -28,8 +29,29 @@ class EarningsCubit extends Cubit<EarningsState> {
     this._profileRepository,
     this._attemptStore, {
     @ignoreParam IdempotencyKeyGenerator? newIdempotencyKey,
+    AppRefreshBus? refreshBus,
   })  : _newIdempotencyKey = newIdempotencyKey ?? generateUuidV4,
-        super(const EarningsState.initial());
+        super(const EarningsState.initial()) {
+    // Route-scoped (the earnings screen): refresh while the screen is open
+    // when a payout, escrow release or completed booking changes the money.
+    _refresh = CoalescedRefresh(() async {
+      if (isClosed) return;
+      await Future.wait([getEarnings(), fetchTransactions(isInitial: true)]);
+    });
+    _refreshSub = (refreshBus ?? registeredRefreshBus)
+        ?.on(const {RefreshKind.earnings, RefreshKind.wallet})
+        .listen((_) => _refresh.request());
+  }
+
+  late final CoalescedRefresh _refresh;
+  StreamSubscription<RefreshTopic>? _refreshSub;
+
+  @override
+  Future<void> close() async {
+    await _refreshSub?.cancel();
+    _refresh.dispose();
+    return super.close();
+  }
 
   final ProfileRepository _profileRepository;
   final WithdrawalAttemptStore _attemptStore;
@@ -43,8 +65,10 @@ class EarningsCubit extends Cubit<EarningsState> {
   }
 
   Future<void> getEarnings() async {
-    emit(state.copyWith(earnings: const ProcessState.loading()));
+    // Keep the figures on screen while refreshing.
+    emit(state.copyWith(earnings: ProcessState.loading(state.earnings.data)));
     final response = await _profileRepository.getEarnings();
+    if (isClosed) return;
     response.when(
       success: (data) {
         emit(
@@ -148,6 +172,7 @@ class EarningsCubit extends Cubit<EarningsState> {
   Future<void> getPaymentMethods() async {
     emit(state.copyWith(paymentMethods: const ProcessState.loading()));
     final response = await _profileRepository.getPaymentMethods();
+    if (isClosed) return;
     response.when(
       success: (data) {
         emit(state.copyWith(paymentMethods: ProcessState.success(data)));
@@ -172,6 +197,7 @@ class EarningsCubit extends Cubit<EarningsState> {
         enableShopAppointments: state.settings?.enableShopAppointments,
       ),
     );
+    if (isClosed) return;
 
     response.when(
       success: (data) {
@@ -232,6 +258,7 @@ class EarningsCubit extends Cubit<EarningsState> {
     }
 
     final lookup = await _lookUp(attempt);
+    if (isClosed) return;
     switch (lookup) {
       case null:
         return;
@@ -384,6 +411,7 @@ class EarningsCubit extends Cubit<EarningsState> {
       return;
     }
     final lookup = await _lookUp(conflict!);
+    if (isClosed) return;
     if (lookup is WithdrawalLookupFound) {
       return _resolveFound(conflict, lookup.withdrawal);
     }
@@ -392,6 +420,7 @@ class EarningsCubit extends Cubit<EarningsState> {
       emit(state.copyWith(withdrawalRecovery: WithdrawalRecoveryStatus.idle));
     }
     final refreshed = await _refreshAfterWithdrawal();
+    if (isClosed) return;
     if (!refreshed || state.pendingWithdrawal != conflict) return;
     // A 409 proves a withdrawal exists under this key (with other details):
     // the outcome is known, not uncertain. Only the reload was outstanding.
@@ -450,6 +479,7 @@ class EarningsCubit extends Cubit<EarningsState> {
       sending.amount,
       idempotencyKey: sending.idempotencyKey,
     );
+    if (isClosed) return false;
     return response.when(
       success: (data) async {
         // Accepted (or replayed): the attempt is resolved. Should the clear
@@ -553,6 +583,7 @@ class EarningsCubit extends Cubit<EarningsState> {
       page: state.transactionsPaginationData.nextPageCursor,
       perPage: 20,
     );
+    if (isClosed) return;
     if (generation != _transactionsGeneration) return;
 
     result.when(

@@ -85,6 +85,7 @@ void main() {
         time: any(named: 'time'),
         note: any(named: 'note'),
         address: any(named: 'address'),
+        idempotencyKey: any(named: 'idempotencyKey'),
       ),
     ).thenAnswer((_) async => const ApiResult.success(data: _firstCheckout));
     when(() => repo.retryAppointmentCardPayment(_kAppointment))
@@ -108,6 +109,7 @@ void main() {
           time: any(named: 'time'),
           note: any(named: 'note'),
           address: any(named: 'address'),
+          idempotencyKey: any(named: 'idempotencyKey'),
         ),
       );
 
@@ -118,6 +120,7 @@ void main() {
           time: any(named: 'time'),
           note: any(named: 'note'),
           address: any(named: 'address'),
+          idempotencyKey: any(named: 'idempotencyKey'),
         ),
       ).callCount;
 
@@ -178,6 +181,7 @@ void main() {
             time: any(named: 'time'),
             note: any(named: 'note'),
             address: any(named: 'address'),
+            idempotencyKey: any(named: 'idempotencyKey'),
           ),
         );
         expect(cubit.state.cardPaymentPhase, CardPaymentPhase.checkoutOpen);

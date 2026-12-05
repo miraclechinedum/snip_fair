@@ -1,6 +1,6 @@
 name: snip_fair
 description: Snipfair App
-version: 1.0.31+31
+version: 1.0.32+33
 publish_to: none
 
 environment:
@@ -41,8 +41,15 @@ dependencies:
   phone_form_field: ^10.0.11+13
   pinput: ^5.0.2
   shared_preferences: ^2.5.3
+  # Access token storage (Keychain / Android Keystore). Pinned exactly: a
+  # change of storage backend can lose or resurrect sessions, so upgrades are
+  # deliberate (see AccessTokenStore). 11.x needs win32 ^6, which conflicts
+  # with share_plus 11.1.0 (win32 ^5).
+  flutter_secure_storage: 10.3.1
   shimmer: ^3.0.0
   url_launcher: ^6.3.2
+  # Realtime (Pusher protocol over WebSocket); already resolved transitively.
+  web_socket_channel: ^3.0.3
   video_player: ^2.10.0
   modal_bottom_sheet: ^3.0.0
   webview_flutter: ^4.13.0
@@ -65,6 +72,11 @@ dependencies:
   facebook_app_events: ^0.30.1
   firebase_analytics: ^11.6.0
   app_tracking_transparency: ^2.0.7
+  share_plus: 11.1.0
+  # Veris Capture (face liveness only). Pinned exactly: the package has no verified publisher on
+  # pub.dev, so every upgrade is a deliberate, reviewed change (see the Laravel repo,
+  # docs/FACE_VERIFICATION.md, "Veris").
+  veris_capture: 1.3.0
 
 dependency_overrides:
   vector_math: ^2.2.0

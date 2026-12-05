@@ -43,6 +43,7 @@ Stylist _$StylistFromJson(Map<String, dynamic> json) => Stylist(
           ? null
           : StylistProfile.fromJson(
               json['stylist_profile'] as Map<String, dynamic>),
+      identityVerified: parseFlexibleBool(json['identity_verified']),
     );
 
 Map<String, dynamic> _$StylistToJson(Stylist instance) => <String, dynamic>{
@@ -71,4 +72,5 @@ Map<String, dynamic> _$StylistToJson(Stylist instance) => <String, dynamic>{
       'availability': instance.availability,
       'plan': instance.plan,
       'stylist_profile': instance.stylistProfile,
+      'identity_verified': instance.identityVerified,
     };

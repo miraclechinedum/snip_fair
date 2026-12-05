@@ -75,3 +75,13 @@ class RemoteException implements Exception {
 }
 
 enum RemoteExceptionKind { noInternet, network, http, server, timeout, cancellation, unexpected }
+
+/// The server's message for [error] when it is a [RemoteException] that
+/// carries one, otherwise [fallback]. Never throws (no `!` on the error).
+String remoteErrorMessage(Object? error, {required String fallback}) {
+  if (error is RemoteException) {
+    final message = error.errorResponse?.message.trim();
+    if (message != null && message.isNotEmpty) return message;
+  }
+  return fallback;
+}

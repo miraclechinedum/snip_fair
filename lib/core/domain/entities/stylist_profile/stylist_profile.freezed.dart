@@ -25,6 +25,11 @@ mixin _$StylistProfile {
   String? get identificationId;
   @JsonKey(name: 'identification_file')
   String? get identificationFile;
+
+  /// The stylist's own payload: whether an ID document is on file
+  /// (`identification_id` is masked, e.g. `****1234`).
+  @JsonKey(name: 'has_identity_document')
+  bool? get hasIdentityDocument;
   @JsonKey(name: 'visits_count')
   int? get visitsCount;
   String? get status;
@@ -64,6 +69,8 @@ mixin _$StylistProfile {
                 other.identificationId == identificationId) &&
             (identical(other.identificationFile, identificationFile) ||
                 other.identificationFile == identificationFile) &&
+            (identical(other.hasIdentityDocument, hasIdentityDocument) ||
+                other.hasIdentityDocument == hasIdentityDocument) &&
             (identical(other.visitsCount, visitsCount) ||
                 other.visitsCount == visitsCount) &&
             (identical(other.status, status) || other.status == status) &&
@@ -88,6 +95,7 @@ mixin _$StylistProfile {
       yearsOfExperience,
       identificationId,
       identificationFile,
+      hasIdentityDocument,
       visitsCount,
       status,
       isAvailable,
@@ -99,7 +107,7 @@ mixin _$StylistProfile {
 
   @override
   String toString() {
-    return 'StylistProfile(id: $id, userId: $userId, businessName: $businessName, yearsOfExperience: $yearsOfExperience, identificationId: $identificationId, identificationFile: $identificationFile, visitsCount: $visitsCount, status: $status, isAvailable: $isAvailable, createdAt: $createdAt, updatedAt: $updatedAt, banner: $banner, socials: $socials, works: $works)';
+    return 'StylistProfile(id: $id, userId: $userId, businessName: $businessName, yearsOfExperience: $yearsOfExperience, identificationId: $identificationId, identificationFile: $identificationFile, hasIdentityDocument: $hasIdentityDocument, visitsCount: $visitsCount, status: $status, isAvailable: $isAvailable, createdAt: $createdAt, updatedAt: $updatedAt, banner: $banner, socials: $socials, works: $works)';
   }
 }
 
@@ -116,6 +124,7 @@ abstract mixin class $StylistProfileCopyWith<$Res> {
       @JsonKey(name: 'years_of_experience') int? yearsOfExperience,
       @JsonKey(name: 'identification_id') String? identificationId,
       @JsonKey(name: 'identification_file') String? identificationFile,
+      @JsonKey(name: 'has_identity_document') bool? hasIdentityDocument,
       @JsonKey(name: 'visits_count') int? visitsCount,
       String? status,
       @JsonKey(name: 'is_available') bool? isAvailable,
@@ -145,6 +154,7 @@ class _$StylistProfileCopyWithImpl<$Res>
     Object? yearsOfExperience = freezed,
     Object? identificationId = freezed,
     Object? identificationFile = freezed,
+    Object? hasIdentityDocument = freezed,
     Object? visitsCount = freezed,
     Object? status = freezed,
     Object? isAvailable = freezed,
@@ -179,6 +189,10 @@ class _$StylistProfileCopyWithImpl<$Res>
           ? _self.identificationFile
           : identificationFile // ignore: cast_nullable_to_non_nullable
               as String?,
+      hasIdentityDocument: freezed == hasIdentityDocument
+          ? _self.hasIdentityDocument
+          : hasIdentityDocument // ignore: cast_nullable_to_non_nullable
+              as bool?,
       visitsCount: freezed == visitsCount
           ? _self.visitsCount
           : visitsCount // ignore: cast_nullable_to_non_nullable
@@ -313,6 +327,7 @@ extension StylistProfilePatterns on StylistProfile {
             @JsonKey(name: 'years_of_experience') int? yearsOfExperience,
             @JsonKey(name: 'identification_id') String? identificationId,
             @JsonKey(name: 'identification_file') String? identificationFile,
+            @JsonKey(name: 'has_identity_document') bool? hasIdentityDocument,
             @JsonKey(name: 'visits_count') int? visitsCount,
             String? status,
             @JsonKey(name: 'is_available') bool? isAvailable,
@@ -334,6 +349,7 @@ extension StylistProfilePatterns on StylistProfile {
             _that.yearsOfExperience,
             _that.identificationId,
             _that.identificationFile,
+            _that.hasIdentityDocument,
             _that.visitsCount,
             _that.status,
             _that.isAvailable,
@@ -369,6 +385,7 @@ extension StylistProfilePatterns on StylistProfile {
             @JsonKey(name: 'years_of_experience') int? yearsOfExperience,
             @JsonKey(name: 'identification_id') String? identificationId,
             @JsonKey(name: 'identification_file') String? identificationFile,
+            @JsonKey(name: 'has_identity_document') bool? hasIdentityDocument,
             @JsonKey(name: 'visits_count') int? visitsCount,
             String? status,
             @JsonKey(name: 'is_available') bool? isAvailable,
@@ -389,6 +406,7 @@ extension StylistProfilePatterns on StylistProfile {
             _that.yearsOfExperience,
             _that.identificationId,
             _that.identificationFile,
+            _that.hasIdentityDocument,
             _that.visitsCount,
             _that.status,
             _that.isAvailable,
@@ -421,6 +439,7 @@ extension StylistProfilePatterns on StylistProfile {
             @JsonKey(name: 'years_of_experience') int? yearsOfExperience,
             @JsonKey(name: 'identification_id') String? identificationId,
             @JsonKey(name: 'identification_file') String? identificationFile,
+            @JsonKey(name: 'has_identity_document') bool? hasIdentityDocument,
             @JsonKey(name: 'visits_count') int? visitsCount,
             String? status,
             @JsonKey(name: 'is_available') bool? isAvailable,
@@ -441,6 +460,7 @@ extension StylistProfilePatterns on StylistProfile {
             _that.yearsOfExperience,
             _that.identificationId,
             _that.identificationFile,
+            _that.hasIdentityDocument,
             _that.visitsCount,
             _that.status,
             _that.isAvailable,
@@ -465,6 +485,7 @@ class _StylistProfile implements StylistProfile {
       @JsonKey(name: 'years_of_experience') this.yearsOfExperience,
       @JsonKey(name: 'identification_id') this.identificationId,
       @JsonKey(name: 'identification_file') this.identificationFile,
+      @JsonKey(name: 'has_identity_document') this.hasIdentityDocument,
       @JsonKey(name: 'visits_count') this.visitsCount,
       this.status,
       @JsonKey(name: 'is_available') this.isAvailable,
@@ -493,6 +514,12 @@ class _StylistProfile implements StylistProfile {
   @override
   @JsonKey(name: 'identification_file')
   final String? identificationFile;
+
+  /// The stylist's own payload: whether an ID document is on file
+  /// (`identification_id` is masked, e.g. `****1234`).
+  @override
+  @JsonKey(name: 'has_identity_document')
+  final bool? hasIdentityDocument;
   @override
   @JsonKey(name: 'visits_count')
   final int? visitsCount;
@@ -544,6 +571,8 @@ class _StylistProfile implements StylistProfile {
                 other.identificationId == identificationId) &&
             (identical(other.identificationFile, identificationFile) ||
                 other.identificationFile == identificationFile) &&
+            (identical(other.hasIdentityDocument, hasIdentityDocument) ||
+                other.hasIdentityDocument == hasIdentityDocument) &&
             (identical(other.visitsCount, visitsCount) ||
                 other.visitsCount == visitsCount) &&
             (identical(other.status, status) || other.status == status) &&
@@ -568,6 +597,7 @@ class _StylistProfile implements StylistProfile {
       yearsOfExperience,
       identificationId,
       identificationFile,
+      hasIdentityDocument,
       visitsCount,
       status,
       isAvailable,
@@ -579,7 +609,7 @@ class _StylistProfile implements StylistProfile {
 
   @override
   String toString() {
-    return 'StylistProfile(id: $id, userId: $userId, businessName: $businessName, yearsOfExperience: $yearsOfExperience, identificationId: $identificationId, identificationFile: $identificationFile, visitsCount: $visitsCount, status: $status, isAvailable: $isAvailable, createdAt: $createdAt, updatedAt: $updatedAt, banner: $banner, socials: $socials, works: $works)';
+    return 'StylistProfile(id: $id, userId: $userId, businessName: $businessName, yearsOfExperience: $yearsOfExperience, identificationId: $identificationId, identificationFile: $identificationFile, hasIdentityDocument: $hasIdentityDocument, visitsCount: $visitsCount, status: $status, isAvailable: $isAvailable, createdAt: $createdAt, updatedAt: $updatedAt, banner: $banner, socials: $socials, works: $works)';
   }
 }
 
@@ -598,6 +628,7 @@ abstract mixin class _$StylistProfileCopyWith<$Res>
       @JsonKey(name: 'years_of_experience') int? yearsOfExperience,
       @JsonKey(name: 'identification_id') String? identificationId,
       @JsonKey(name: 'identification_file') String? identificationFile,
+      @JsonKey(name: 'has_identity_document') bool? hasIdentityDocument,
       @JsonKey(name: 'visits_count') int? visitsCount,
       String? status,
       @JsonKey(name: 'is_available') bool? isAvailable,
@@ -627,6 +658,7 @@ class __$StylistProfileCopyWithImpl<$Res>
     Object? yearsOfExperience = freezed,
     Object? identificationId = freezed,
     Object? identificationFile = freezed,
+    Object? hasIdentityDocument = freezed,
     Object? visitsCount = freezed,
     Object? status = freezed,
     Object? isAvailable = freezed,
@@ -661,6 +693,10 @@ class __$StylistProfileCopyWithImpl<$Res>
           ? _self.identificationFile
           : identificationFile // ignore: cast_nullable_to_non_nullable
               as String?,
+      hasIdentityDocument: freezed == hasIdentityDocument
+          ? _self.hasIdentityDocument
+          : hasIdentityDocument // ignore: cast_nullable_to_non_nullable
+              as bool?,
       visitsCount: freezed == visitsCount
           ? _self.visitsCount
           : visitsCount // ignore: cast_nullable_to_non_nullable

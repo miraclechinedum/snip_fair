@@ -1,4 +1,5 @@
 import 'package:json_annotation/json_annotation.dart';
+import 'package:snip_fair/core/domain/entities/appointment_lifecycle/appointment_lifecycle.dart';
 import 'package:snip_fair/core/domain/entities/apointment/social.dart';
 import 'package:snip_fair/core/utils/json_coercion.dart';
 
@@ -45,7 +46,7 @@ class StylistProfile {
   @JsonKey(name: 'visits_count')
   int? visitsCount;
   String? status;
-  @JsonKey(name: 'is_available')
+  @JsonKey(name: 'is_available', fromJson: parseFlexibleBool)
   bool? isAvailable;
   @JsonKey(name: 'created_at')
   DateTime? createdAt;

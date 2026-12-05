@@ -1,5 +1,11 @@
 ﻿class SharedPrefKey {
+  /// Legacy plain-text copy of the access token (versions before secure
+  /// storage). Only read to migrate it; see `AccessTokenStore`.
   static const accessToken = 'access-token';
+
+  /// Set on the first start of this install. Its absence means a fresh
+  /// install, so a Keychain token left by an uninstalled copy is wiped.
+  static const installMarker = 'install-marker.v1';
   static const email = 'email';
   static const currentUser = 'current-user';
   static const platformSettings = 'platform-settings';

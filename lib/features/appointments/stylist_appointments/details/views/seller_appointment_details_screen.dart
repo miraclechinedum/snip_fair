@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:snip_fair/features/account/face_verification/views/face_verification_required_dialog.dart';
+import 'package:snip_fair/features/safety/widgets/appointment_messaging_section.dart';
 import 'package:snip_fair/core/di/injector.dart';
 import 'package:snip_fair/core/utils/utils.dart';
 import 'package:snip_fair/core/routing/routes.gr.dart';
@@ -10,7 +12,13 @@ import 'package:snip_fair/core/presentation/widgets/dialogs.dart';
 import 'package:snip_fair/core/presentation/theme/app_colors.dart';
 import 'package:snip_fair/core/presentation/widgets/app_text.dart';
 import 'package:snip_fair/core/presentation/widgets/modal_pill.dart';
-import 'package:snip_fair/core/errors/exception/remote_exception.dart';
+import 'package:snip_fair/core/errors/domain_error.dart';
+import 'package:snip_fair/core/domain/entities/appointment_lifecycle/appointment_lifecycle.dart';
+import 'package:snip_fair/core/presentation/widgets/verified_badge.dart';
+import 'package:snip_fair/features/appointments/lifecycle/cubit/appointment_lifecycle_cubit.dart';
+import 'package:snip_fair/features/appointments/lifecycle/widgets/lifecycle_common.dart';
+import 'package:snip_fair/features/appointments/lifecycle/widgets/stylist_lifecycle_section.dart';
+import 'package:snip_fair/features/safety/widgets/appointment_safety_panel.dart';
 import 'package:snip_fair/core/presentation/widgets/custom_appbar.dart';
 import 'package:snip_fair/core/presentation/widgets/custom_text_field.dart';
 import 'package:snip_fair/core/presentation/widgets/buttons/custom_button.dart';
@@ -49,13 +57,27 @@ class SellerAppointmentDetailsScreen extends StatelessWidget implements AutoRout
             previous.updateAppointmentState != current.updateAppointmentState,
         listener: (context, state) {
           if (state.updateAppointmentState.hasError) {
+            final error = DomainError.from(
+              state.updateAppointmentState.error,
+              fallback: 'Something went wrong, please try again.',
+            );
+            // Accepting needs a passed face check: guide, then accept again.
+            if (error.kind == DomainErrorKind.faceVerificationRequired) {
+              showFaceVerificationRequiredDialog(
+                context,
+                action: FaceRequiredAction.accept,
+              );
+              return;
+            }
             AppHelper.showAppDialog<void>(
               context,
               OnFailDialogContent(
-                subtext: (state.updateAppointmentState.error! as RemoteException)
-                        .errorResponse
-                        ?.message ??
-                    '',
+                // One mapping for every domain refusal (STYLIST_NOT_ELIGIBLE,
+                // LEGACY_CODE_LOCKED, SAFETY_HOLD, ...).
+                subtext: DomainError.from(
+                  state.updateAppointmentState.error,
+                  fallback: 'Something went wrong, please try again.',
+                ).message,
                 onDoneCallback: (_) {},
               ),
             );
@@ -79,9 +101,27 @@ class SellerAppointmentDetailsScreen extends StatelessWidget implements AutoRout
                       child: CircularProgressIndicator(),
                     );
                   } else if (state.fetchAppointmentDetailsState.hasError) {
+                    // A readable message and a retry, never the raw exception.
                     return Center(
-                      child: Text(
-                        'Error: ${state.fetchAppointmentDetailsState.error}',
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const SizedBox(height: 48),
+                          Text(
+                            DomainError.from(
+                              state.fetchAppointmentDetailsState.error,
+                              fallback: "We couldn't load this appointment. "
+                                  'Check your connection and try again.',
+                            ).message,
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 12),
+                          TextButton(
+                            onPressed: () =>
+                                cubit.getAppointmentDetails(appointmentId!),
+                            child: const Text('Try again'),
+                          ),
+                        ],
                       ),
                     );
                   } else if (state.fetchAppointmentDetailsState.data == null) {
@@ -91,6 +131,13 @@ class SellerAppointmentDetailsScreen extends StatelessWidget implements AutoRout
                   }
 
                   final appointment = state.fetchAppointmentDetailsState.data!;
+                  final lifecycle = appointment.lifecycle;
+                  final status = appointment.status;
+                  // Actions come strictly from lifecycle.available_actions
+                  // (the backend's status AND time policy). Without that
+                  // block nothing is offered: never decided from status.
+                  bool allows(String action) =>
+                      lifecycleAllows(lifecycle, action);
 
                   return Column(
                     children: [
@@ -208,11 +255,27 @@ class SellerAppointmentDetailsScreen extends StatelessWidget implements AutoRout
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      AppText(
-                                        text: appointment.customer?.name ?? '',
-                                        color: AppColors.primaryColor,
-                                        fontWeight: FontWeight.w600,
-                                        fontSize: 12,
+                                      Row(
+                                        children: [
+                                          Flexible(
+                                            child: AppText(
+                                              text:
+                                                  appointment.customer?.name ??
+                                                      '',
+                                              color: AppColors.primaryColor,
+                                              fontWeight: FontWeight.w600,
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                          4.horizontalSpace,
+                                          VerifiedBadge(
+                                            verified: appointment
+                                                    .counterpartyIdentityVerified ??
+                                                appointment
+                                                    .customer?.identityVerified,
+                                            size: 14,
+                                          ),
+                                        ],
                                       ),
                                       const AppText(
                                         text: 'Customer',
@@ -232,7 +295,8 @@ class SellerAppointmentDetailsScreen extends StatelessWidget implements AutoRout
                                     vertical: 5,
                                   ),
                                   child: AppText(
-                                    text: appointment.status?.toStatusText() ?? '',
+                                    text: appointment.status
+                                        .toStylistStatusText(),
                                     fontSize: 10,
                                     fontWeight: FontWeight.w600,
                                     color: appointment.status.toStatusColor(),
@@ -332,17 +396,8 @@ class SellerAppointmentDetailsScreen extends StatelessWidget implements AutoRout
                                 100.horizontalSpace,
                                 Expanded(
                                   child: AppText(
-                                    text: AppHelper.timeOfDayToString(
-                                      context,
-                                      TimeOfDay(
-                                        hour: int.parse(
-                                          appointment.appointmentTime!.split(':')[0],
-                                        ),
-                                        minute: int.parse(
-                                          appointment.appointmentTime!.split(':')[1].removeAMPM(),
-                                        ),
-                                      ),
-                                    ),
+                                    text: _formatTime(
+                                        context, appointment.appointmentTime),
                                     textAlign: TextAlign.end,
                                     color: AppColors.black,
                                     fontSize: 16,
@@ -397,8 +452,9 @@ class SellerAppointmentDetailsScreen extends StatelessWidget implements AutoRout
                         ),
                         child: Center(
                           child: AppText(
-                            text: state.fetchAppointmentDetailsState.data!.status?.toStatusText() ??
-                                '',
+                            text: state
+                                .fetchAppointmentDetailsState.data!.status
+                                .toStylistStatusText(),
                             fontWeight: FontWeight.w600,
                             color: state.fetchAppointmentDetailsState.data!.status.toStatusColor(),
                           ),
@@ -420,63 +476,131 @@ class SellerAppointmentDetailsScreen extends StatelessWidget implements AutoRout
                             ),
                             const Divider(),
                             12.verticalSpace,
-                            if (state
-                                .fetchAppointmentDetailsState.data!.status.isPendingStatus) ...[
+                            if (allows(AppointmentAction.approve)) ...[
                               CustomButton(
                                 title: 'Accept Appointment',
-                                isLoading: state.updateAppointmentState.isLoading,
-                                onPressed: state.updateAppointmentState.isLoading
+                                isLoading:
+                                    state.updateAppointmentState.isLoading,
+                                onPressed: state
+                                        .updateAppointmentState.isLoading
                                     ? null
                                     : () async {
-                                        final wantsPayment = await showDialog<bool>(
-                                          context: context,
-                                          builder: (_) => AlertDialog(
-                                            title: const Text('Request Additional Payment?'),
-                                            content: const Text(
-                                              'Would you like to send a payment request to your customer?',
+                                        // A double tap must not open two
+                                        // dialogs or send two verdicts.
+                                        if (!cubit.beginDecision()) return;
+                                        bool? wantsPayment;
+                                        try {
+                                          wantsPayment = await showDialog<bool>(
+                                            context: context,
+                                            builder: (dialogContext) =>
+                                                AlertDialog(
+                                              title: const Text(
+                                                  'Request Additional Payment?'),
+                                              content: const Text(
+                                                'Would you like to send a payment request to your customer?',
+                                              ),
+                                              actions: [
+                                                TextButton(
+                                                  onPressed: () => Navigator.of(
+                                                          dialogContext)
+                                                      .pop(false),
+                                                  child: const Text('No'),
+                                                ),
+                                                TextButton(
+                                                  onPressed: () => Navigator.of(
+                                                          dialogContext)
+                                                      .pop(true),
+                                                  child: const Text('Yes'),
+                                                ),
+                                              ],
                                             ),
-                                            actions: [
-                                              TextButton(
-                                                onPressed: () => Navigator.of(context).pop(false),
-                                                child: const Text('No'),
-                                              ),
-                                              TextButton(
-                                                onPressed: () => Navigator.of(context).pop(true),
-                                                child: const Text('Yes'),
-                                              ),
-                                            ],
-                                          ),
-                                        );
-                                        if (wantsPayment == null || !context.mounted) return;
-                                        await cubit.acceptAppointment();
+                                          );
+                                          if (wantsPayment == null ||
+                                              !context.mounted) return;
+                                          await cubit.acceptAppointment();
+                                        } finally {
+                                          cubit.endDecision();
+                                        }
                                         if (!context.mounted) return;
                                         if (wantsPayment &&
-                                            cubit.state.updateAppointmentState.hasSuccess) {
+                                            cubit.state.updateAppointmentState
+                                                .hasSuccess) {
                                           showPaymentRequestForm(
                                             context,
-                                            recipientId:
-                                                int.parse(appointment.customerId!.toString()),
+                                            recipientId: int.parse(appointment
+                                                .customerId!
+                                                .toString()),
                                             conversationId: '',
                                             appointmentId: appointment.id,
-                                            onSuccess: () => _navigateToConversation(
+                                            onSuccess: () =>
+                                                _navigateToConversation(
                                               context,
-                                              appointment.customerId!.toString(),
+                                              appointment.customerId!
+                                                  .toString(),
                                             ),
                                           );
                                         }
                                       },
                               ),
                               12.verticalSpace,
+                            ],
+                            if (allows(AppointmentAction.reject)) ...[
                               CustomButton(
                                 title: 'Reject Appointment',
-                                onPressed: cubit.rejectAppointment,
+                                isLoading:
+                                    state.updateAppointmentState.isLoading,
+                                onPressed: state
+                                        .updateAppointmentState.isLoading
+                                    ? null
+                                    : () async {
+                                        if (!cubit.beginDecision()) return;
+                                        try {
+                                          final confirmed =
+                                              await showDialog<bool>(
+                                            context: context,
+                                            builder: (dialogContext) =>
+                                                AlertDialog(
+                                              title: const Text(
+                                                  'Reject Appointment?'),
+                                              content: const Text(
+                                                'The customer will be told you declined this '
+                                                "booking. This can't be undone.",
+                                              ),
+                                              actions: [
+                                                TextButton(
+                                                  onPressed: () => Navigator.of(
+                                                          dialogContext)
+                                                      .pop(false),
+                                                  child: const Text('Keep'),
+                                                ),
+                                                TextButton(
+                                                  onPressed: () => Navigator.of(
+                                                          dialogContext)
+                                                      .pop(true),
+                                                  child: const Text(
+                                                    'Reject',
+                                                    style: TextStyle(
+                                                        color: Colors.red),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                          if (confirmed != true ||
+                                              !context.mounted) return;
+                                          await cubit.rejectAppointment();
+                                        } finally {
+                                          cubit.endDecision();
+                                        }
+                                      },
                                 gradient: null,
                                 background: Colors.red,
                               ),
                               12.verticalSpace,
                             ],
-                            if (state
-                                .fetchAppointmentDetailsState.data!.status.isApprovedStatus) ...[
+                            // Legacy v1: the customer's appointment code.
+                            if (allows(
+                                AppointmentAction.legacyConfirmCode)) ...[
                               CustomButton(
                                 title: 'Verify Appointment',
                                 onPressed: () {
@@ -489,6 +613,9 @@ class SellerAppointmentDetailsScreen extends StatelessWidget implements AutoRout
                                 },
                               ),
                               12.verticalSpace,
+                            ],
+                            StylistLifecycleSection(appointment: appointment),
+                            if (allows(AppointmentAction.requestPayment)) ...[
                               CustomButton(
                                 title: 'Request Additional Payment',
                                 onPressed: () => showPaymentRequestForm(
@@ -504,8 +631,9 @@ class SellerAppointmentDetailsScreen extends StatelessWidget implements AutoRout
                               ),
                               12.verticalSpace,
                             ],
-                            if (state
-                                .fetchAppointmentDetailsState.data!.status.isConfirmedStatus) ...[
+                            // Legacy v1: the customer's completion code.
+                            if (allows(
+                                AppointmentAction.legacyCompleteCode)) ...[
                               CustomButton(
                                 title: 'Mark as Completed',
                                 onPressed: () {
@@ -542,57 +670,88 @@ class SellerAppointmentDetailsScreen extends StatelessWidget implements AutoRout
                               ),
                               12.verticalSpace,
                             ],
-                            CustomButton(
-                              title: 'Send a Message',
-                              onPressed: () {
+                            if (showsSafetyPanel(lifecycle)) ...[
+                              AppointmentSafetyPanel(
+                                appointmentId: appointment.id?.toString() ?? '',
+                                viewerRole: 'stylist',
+                                status: status ?? '',
+                                availableActions: lifecycle!.availableActions,
+                                counterpartyUserId:
+                                    appointment.customerId?.toString(),
+                                counterpartyName:
+                                    appointment.customer?.firstName ??
+                                        appointment.customer?.name,
+                              ),
+                              12.verticalSpace,
+                            ],
+                            // The backend's block state decides between Send a
+                            // Message, Unblock and an explanation.
+                            AppointmentMessagingSection(
+                              blockState: appointment.blockState,
+                              counterpartyUserId:
+                                  appointment.customerId?.toString(),
+                              counterpartyName:
+                                  appointment.customer?.firstName ??
+                                      appointment.customer?.name,
+                              onMessage: () {
+                                final customerId =
+                                    appointment.customerId?.toString();
+                                if (customerId == null) return;
                                 context
                                     .read<ConversationsCubit>()
                                     .startConversation(
-                                      state.fetchAppointmentDetailsState.data!.customerId!
-                                          .toString(),
-                                    )
-                                    .then(
-                                  (conversation) {
-                                    if (conversation == null) return;
-
-                                    context.router.push(
-                                      ConversationListRoute(
-                                        chatConversation: conversation,
+                                      customerId,
+                                      // Blocked since the page loaded: re-read the state.
+                                      onBlocked: () =>
+                                          cubit.getAppointmentDetails(
+                                        appointment.id.toString(),
+                                        silent: true,
                                       ),
-                                    );
-                                  },
-                                );
-                              },
-                              gradient: null,
-                              background: const Color(0xff374757),
-                            ),
-                            12.verticalSpace,
-                            Center(
-                              child: GestureDetector(
-                                onTap: () {
-                                  AppHelper.showCustomModalBottomSheet<void>(
-                                    context: context,
-                                    modal: SubmitDisputeBottomSheet(
-                                      onSubmit: (comment, images) {
-                                        return context
-                                            .read<SellerAppointmentDetailsCubit>()
-                                            .submitDispute(
-                                              images: images,
-                                              comment: comment,
-                                            );
-                                      },
-                                    ),
-                                    isDarkMode: false,
+                                    )
+                                    .then((conversation) {
+                                  if (conversation == null || !context.mounted)
+                                    return;
+                                  context.router.push(
+                                    ConversationListRoute(
+                                        chatConversation: conversation),
                                   );
-                                },
-                                child: const AppText(
-                                  text: 'Report dispute with this Appointment',
-                                  textAlign: TextAlign.center,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.blue,
-                                ),
+                                });
+                              },
+                              onRefresh: () => cubit.getAppointmentDetails(
+                                appointment.id.toString(),
+                                silent: true,
                               ),
                             ),
+                            12.verticalSpace,
+                            if (allows(AppointmentAction.dispute))
+                              Center(
+                                child: GestureDetector(
+                                  onTap: () {
+                                    AppHelper.showCustomModalBottomSheet<void>(
+                                      context: context,
+                                      modal: SubmitDisputeBottomSheet(
+                                        onSubmit: (comment, images) {
+                                          return context
+                                              .read<
+                                                  SellerAppointmentDetailsCubit>()
+                                              .submitDispute(
+                                                images: images,
+                                                comment: comment,
+                                              );
+                                        },
+                                      ),
+                                      isDarkMode: false,
+                                    );
+                                  },
+                                  child: const AppText(
+                                    text:
+                                        'Report dispute with this Appointment',
+                                    textAlign: TextAlign.center,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.blue,
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       ),
@@ -609,10 +768,35 @@ class SellerAppointmentDetailsScreen extends StatelessWidget implements AutoRout
 
   @override
   Widget wrappedRoute(BuildContext context) {
-    return BlocProvider(
-      create: (context) =>
-          getIt<SellerAppointmentDetailsCubit>()..getAppointmentDetails(appointmentId!),
+    return MultiBlocProvider(
+      providers: [
+        BlocProvider(
+          create: (context) => getIt<SellerAppointmentDetailsCubit>()
+            ..getAppointmentDetails(appointmentId!),
+        ),
+        // Lifecycle v2 actions; it publishes refresh topics that the details
+        // cubit above listens to.
+        BlocProvider(create: (context) => getIt<AppointmentLifecycleCubit>()),
+      ],
       child: this,
+    );
+  }
+
+  /// `appointment_time` ("14:30", "14:30:00" or "2:30 PM") for display;
+  /// the raw value when it cannot be read, never a crash.
+  static String _formatTime(BuildContext context, String? raw) {
+    final value = raw?.trim() ?? '';
+    final match = RegExp(r'^(\d{1,2}):(\d{2})').firstMatch(value);
+    if (match == null) return value.isEmpty ? 'N/A' : value;
+    var hour = int.parse(match.group(1)!);
+    final minute = int.parse(match.group(2)!);
+    final upper = value.toUpperCase();
+    if (upper.endsWith('PM') && hour < 12) hour += 12;
+    if (upper.endsWith('AM') && hour == 12) hour = 0;
+    if (hour > 23 || minute > 59) return value;
+    return AppHelper.timeOfDayToString(
+      context,
+      TimeOfDay(hour: hour, minute: minute),
     );
   }
 }
@@ -660,7 +844,15 @@ class _CodeEntryBottomSheetState extends State<CodeEntryBottomSheet> {
       await widget.onSubmit(code);
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
-      setState(() => _error = e.toString());
+      // The server's message or a friendly fallback, never the exception.
+      if (mounted) {
+        setState(
+          () => _error = DomainError.from(
+            e,
+            fallback: "That code couldn't be checked. Please try again.",
+          ).message,
+        );
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -793,16 +985,13 @@ class _SubmitProofBottomSheetState extends State<SubmitProofBottomSheet> {
       await widget.onSubmit(_comment.trim(), _imagePaths);
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
-      if (e is RemoteException) {
-        AppHelper.showSnackBar(
-          context,
-          message: e.errorResponse?.message ?? 'Failed to submit proof. Please try again.',
-        );
-        return;
-      }
+      if (!mounted) return;
       AppHelper.showSnackBar(
         context,
-        message: 'Failed to submit proof. Please try again.',
+        message: DomainError.from(
+          e,
+          fallback: 'Failed to submit proof. Please try again.',
+        ).message,
       );
     } finally {
       if (mounted) setState(() => _isSubmitting = false);

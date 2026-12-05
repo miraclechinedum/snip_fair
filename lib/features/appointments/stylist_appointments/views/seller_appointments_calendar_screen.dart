@@ -28,6 +28,22 @@ class _SellerAppointmentsCalendarScreenState extends State<SellerAppointmentsCal
   final GlobalKey<WeekViewState> _weekViewKey = GlobalKey<WeekViewState>();
   final GlobalKey<DayViewState> _dayViewKey = GlobalKey<DayViewState>();
   CalendarViewType _currentView = CalendarViewType.month;
+  late final SellerAppointMgtCubit _cubit;
+
+  @override
+  void initState() {
+    super.initState();
+    // While this screen is open, appointment changes (push, realtime,
+    // resume) refresh the calendar as well as the list.
+    _cubit = context.read<SellerAppointMgtCubit>()..calendarShown();
+  }
+
+  @override
+  void dispose() {
+    _cubit.calendarHidden();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -411,7 +427,7 @@ class DailyAppointmentDetails extends StatelessWidget {
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: AppText(
-                    text: a.status.toStatusText(),
+                    text: a.status.toStylistStatusText(),
                     fontSize: 10,
                     color: a.status.toStatusColor(),
                   ),

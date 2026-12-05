@@ -4,6 +4,7 @@ import 'dart:developer';
 import 'package:bloc/bloc.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -35,9 +36,57 @@ class AppBlocObserver extends BlocObserver {
   }
 }
 
+/// Start-up diagnostics: console output in debug builds only (no API host,
+/// token or config values ever reach a release device log).
 void _bootstrapLog(String message) {
-  print(message);
-  log(message);
+  if (kDebugMode) debugPrint(message);
+  log(message, name: 'bootstrap');
+}
+
+/// Runs one start-up step: bounded by [timeout], and a failure (or timeout)
+/// is logged and returns [fallback] instead of stopping the app from
+/// starting.
+@visibleForTesting
+Future<T> startupStep<T>(
+  String name,
+  Future<T> Function() step, {
+  required Duration timeout,
+  required T fallback,
+  void Function(String message)? logger,
+}) async {
+  final say = logger ?? _bootstrapLog;
+  try {
+    return await step().timeout(timeout);
+  } on TimeoutException {
+    say('$name timed out after ${timeout.inSeconds}s; continuing without it');
+  } catch (e) {
+    say('$name failed ($e); continuing without it');
+  }
+  return fallback;
+}
+
+/// Logs uncaught framework and platform errors (debug console only; no
+/// crash-reporting SDK). Returns true from the platform handler so an
+/// uncaught async error does not terminate the app.
+@visibleForTesting
+void installGlobalErrorHandlers() {
+  FlutterError.onError = (details) {
+    if (kDebugMode) FlutterError.dumpErrorToConsole(details);
+    log(
+      details.exceptionAsString(),
+      name: 'FlutterError',
+      stackTrace: details.stack,
+    );
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    if (kDebugMode) debugPrint('Uncaught error: $error\n$stack');
+    log(
+      'Uncaught error: $error',
+      name: 'PlatformDispatcher',
+      stackTrace: stack,
+    );
+    return true;
+  };
 }
 
 /// Starts the app for [environment] (`Environment.prod`, `staging` or `dev`).
@@ -46,67 +95,115 @@ void _bootstrapLog(String message) {
 /// injection, Firebase or any service that could create an API client — so
 /// nothing can run against a missing or wrong backend. An invalid
 /// environment shows [ConfigurationErrorApp] instead of the app.
+///
+/// Every later step is bounded and guarded: Firebase, Remote Config,
+/// analytics or the app config failing only turns that feature off (no
+/// push, no remote update check); the app always reaches a usable screen,
+/// or a clear error screen with Retry when it cannot start at all.
 Future<void> bootstrap(
   FutureOr<Widget> Function() builder, {
   required String environment,
 }) async {
   WidgetsFlutterBinding.ensureInitialized();
+  installGlobalErrorHandlers();
 
-  FlutterError.onError = (details) {
-    log(details.exceptionAsString(), stackTrace: details.stack);
-  };
+  // Debug builds only: it renders every state change (users, addresses,
+  // appointments, payment state), which must not be logged — or computed
+  // for nothing — in a release build.
+  if (kDebugMode) Bloc.observer = const AppBlocObserver();
 
-  Bloc.observer = const AppBlocObserver();
-
-  _bootstrapLog('🚀 BOOTSTRAP STARTED ($environment)');
+  _bootstrapLog('BOOTSTRAP STARTED ($environment)');
 
   try {
     await Environment().initConfig(environment);
   } on EnvironmentConfigException catch (e) {
-    _bootstrapLog('⛔ ${e.message}');
+    _bootstrapLog(e.message);
     runApp(ConfigurationErrorApp(message: e.message));
     return;
   }
-  _bootstrapLog('🌐 API: ${Environment().config.apiHost}');
+  if (kDebugMode) _bootstrapLog('API: ${Environment().config.apiHost}');
 
-  await configureDependencies();
+  // Local only (preferences, secure token, DI). Nothing works without it,
+  // so a failure shows an error screen with Retry.
+  try {
+    await configureDependencies().timeout(const Duration(seconds: 20));
+  } catch (e, s) {
+    log('configureDependencies failed: $e', name: 'bootstrap', stackTrace: s);
+    runApp(
+      ConfigurationErrorApp(
+        title: "Snipfair couldn't start",
+        message: 'Something went wrong while starting the app. Please try '
+            'again.',
+        onRetry: () async {
+          await getIt.reset();
+          await bootstrap(builder, environment: environment);
+        },
+      ),
+    );
+    return;
+  }
 
   // ---------------------------
-  // 🔥 FIREBASE INIT
+  // FIREBASE (push, analytics, Remote Config): optional for start-up.
   // ---------------------------
-  _bootstrapLog('📱 Initializing Firebase...');
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
+  final firebaseReady = await startupStep(
+    'Firebase',
+    () async {
+      if (Firebase.apps.isEmpty) {
+        await Firebase.initializeApp(
+          options: DefaultFirebaseOptions.currentPlatform,
+        );
+      }
+      return true;
+    },
+    timeout: const Duration(seconds: 10),
+    fallback: false,
   );
-  _bootstrapLog('✅ Firebase Initialized');
 
-  // Register the top-level background-message handler so killed-state pushes
-  // (chat, appointments, etc.) actually wake the app and get delivered.
-  // Handler is defined in lib/core/services/notification_service.dart.
-  FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+  if (firebaseReady) {
+    // Register the top-level background-message handler so killed-state
+    // pushes (chat, appointments, etc.) actually wake the app and get
+    // delivered. Handler is in lib/core/services/notification_service.dart.
+    try {
+      FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+    } catch (e) {
+      _bootstrapLog('Background push handler not registered ($e)');
+    }
+
+    // Analytics (Firebase Analytics + Meta App Events): before the first
+    // event, so a build that must not track never does.
+    await startupStep(
+      'Analytics',
+      AnalyticsService.instance.init,
+      timeout: const Duration(seconds: 5),
+      fallback: null,
+    );
+  } else {
+    _bootstrapLog('Firebase unavailable: push and remote config are off');
+  }
+
+  // Chat drafts (local-only, per-user).
+  await startupStep(
+    'Chat drafts',
+    ChatDraftService.init,
+    timeout: const Duration(seconds: 5),
+    fallback: null,
+  );
 
   // ---------------------------
-  // 📊 ANALYTICS (Firebase Analytics + Meta App Events)
+  // REMOTE CONFIG / VERSION CHECK (bounded: fetchTimeout inside, plus an
+  // outer cap; no Firebase or no answer means "no forced update").
   // ---------------------------
-  await AnalyticsService.instance.init();
-
-  // ---------------------------
-  // 💬 CHAT DRAFTS (local-only, per-user)
-  // ---------------------------
-  await ChatDraftService.init();
-
-  // ---------------------------
-  // 🔍 REMOTE CONFIG / VERSION CHECK
-  // ---------------------------
-  _bootstrapLog('🔍 Running Version Check...');
-
-  final updateRequired = await VersionChecker.isUpdateRequired();
-
-  _bootstrapLog('📊 Version Check Result: $updateRequired');
+  final updateRequired = firebaseReady &&
+      await startupStep(
+        'Version check',
+        VersionChecker.isUpdateRequired,
+        timeout: const Duration(seconds: 8),
+        fallback: false,
+      );
 
   if (updateRequired) {
-    _bootstrapLog('⚠️ FORCE UPDATE REQUIRED');
-
+    _bootstrapLog('Force update required');
     runApp(
       const MaterialApp(
         debugShowCheckedModeBanner: false,
@@ -117,26 +214,47 @@ Future<void> bootstrap(
   }
 
   // ---------------------------
-  // REMOTE APP CONFIG / KILL SWITCH
+  // REMOTE APP CONFIG / KILL SWITCH. Bounded; a slow answer keeps loading
+  // in the background (the policy applies as soon as it arrives) and a
+  // failure falls back to the cached / default config.
   // ---------------------------
-  _bootstrapLog('Running App Config Check...');
-  await getIt<AppConfigController>().refresh();
+  await startupStep(
+    'App config',
+    () => getIt<AppConfigController>().refresh(),
+    timeout: const Duration(seconds: 6),
+    fallback: null,
+  );
+
+  await startupStep(
+    'Orientation lock',
+    () => SystemChrome.setPreferredOrientations([
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.portraitDown,
+    ]),
+    timeout: const Duration(seconds: 2),
+    fallback: null,
+  );
 
   // ---------------------------
-  // 🔔 NOTIFICATIONS
-  // ---------------------------
-  await NotificationService.instance.init();
-
-  // ---------------------------
-  // 📱 ORIENTATION LOCK
-  // ---------------------------
-  await SystemChrome.setPreferredOrientations([
-    DeviceOrientation.portraitUp,
-    DeviceOrientation.portraitDown,
-  ]);
-
-  // ---------------------------
-  // 🚀 RUN APP
+  // RUN APP
   // ---------------------------
   runApp(await builder());
+
+  // ---------------------------
+  // NOTIFICATIONS: after the first frame. Listeners only — the permission
+  // prompt is asked by MainScreen once a signed-in user reaches it. A push
+  // tapped before this finishes is kept pending and replayed.
+  // ---------------------------
+  if (firebaseReady) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(
+        startupStep(
+          'Notifications',
+          NotificationService.instance.init,
+          timeout: const Duration(seconds: 10),
+          fallback: null,
+        ),
+      );
+    });
+  }
 }

@@ -1,3 +1,4 @@
+import 'package:snip_fair/core/errors/domain_error.dart';
 import 'package:bloc/bloc.dart';
 import 'package:equatable/equatable.dart';
 import 'package:fluttertoast/fluttertoast.dart';
@@ -27,6 +28,7 @@ class CustomerFavoritesCubit extends Cubit<CustomerFavoritesState> {
       perPage: '10',
       favourite: true,
     );
+    if (isClosed) return;
     response.when(
       success: (data) {
         emit(
@@ -55,6 +57,7 @@ class CustomerFavoritesCubit extends Cubit<CustomerFavoritesState> {
       perPage: '10',
       favourite: true,
     );
+    if (isClosed) return;
     response.when(
       success: (data) {
         emit(
@@ -89,7 +92,7 @@ class CustomerFavoritesCubit extends Cubit<CustomerFavoritesState> {
       failure: (error) {
         // Optionally handle error state if needed
         Fluttertoast.showToast(
-          msg: error.errorResponse?.message ?? 'Action failed',
+          msg: DomainError.from(error, fallback: 'Action failed').message,
         );
         return null;
       },
@@ -112,7 +115,7 @@ class CustomerFavoritesCubit extends Cubit<CustomerFavoritesState> {
       failure: (error) {
         // Optionally handle error state if needed
         Fluttertoast.showToast(
-          msg: error.errorResponse?.message ?? 'Action failed',
+          msg: DomainError.from(error, fallback: 'Action failed').message,
         );
         return null;
       },

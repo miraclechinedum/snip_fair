@@ -12,6 +12,11 @@ class HttpRequestExceptionMapper extends ExceptionMapper<RemoteException> {
   HttpRequestExceptionMapper(this._errorResponseMapper);
   final ErrorResponseMapper _errorResponseMapper;
 
+  // Timeouts and "no connection" are built WITHOUT `const` on purpose: each
+  // failure must be a distinct object, or a screen that reacts only when the
+  // error changes (BaseStatelessPage) shows nothing on the second identical
+  // failure in a row (e.g. tapping Log in twice while offline).
+  // ignore_for_file: prefer_const_constructors
   @override
   RemoteException map(Object? exception) {
     if (exception is DioException) {
@@ -27,15 +32,19 @@ class HttpRequestExceptionMapper extends ExceptionMapper<RemoteException> {
         case DioExceptionType.connectionTimeout:
         case DioExceptionType.receiveTimeout:
         case DioExceptionType.sendTimeout:
-          return const RemoteException.timeoutError();
+          return RemoteException.timeoutError();
         case DioExceptionType.unknown:
+          // Some platforms report a refused or dropped connection this way.
+          if (exception.error is SocketException) {
+            return RemoteException.noInternetError();
+          }
           return RemoteException.unexpectedError(exception);
         case DioExceptionType.badResponse:
           if (exception.response?.data != null) {
             if (exception.response!.data is String) {
               return RemoteException.serverError(
                 exception.response!.statusCode,
-                const ServerError(message: 'Unexpected Server error'),
+                const ServerError(message: 'Server Error'),
               );
             }
             final body = exception.response!.data;
@@ -53,7 +62,7 @@ class HttpRequestExceptionMapper extends ExceptionMapper<RemoteException> {
             } catch (e) {
               return RemoteException.serverError(
                 exception.response!.statusCode,
-                const ServerError(message: 'An errorfrrr occured'),
+                const ServerError(message: 'Server Error'),
                 code: code is String ? code : null,
                 responseBody: json,
               );
@@ -61,12 +70,15 @@ class HttpRequestExceptionMapper extends ExceptionMapper<RemoteException> {
           } else {
             return RemoteException.httpError(exception.response!.statusCode);
           }
-        case DioExceptionType.badCertificate:
+        // The request never reached the server (no network, or nothing
+        // listening at the API address): say so, not "unexpected error".
         case DioExceptionType.connectionError:
+          return RemoteException.noInternetError();
+        case DioExceptionType.badCertificate:
           return RemoteException.unexpectedError(exception);
       }
     } else if (exception is SocketException) {
-      return const RemoteException.timeoutError();
+      return RemoteException.timeoutError();
     } else {
       return RemoteException.unexpectedError(exception);
     }

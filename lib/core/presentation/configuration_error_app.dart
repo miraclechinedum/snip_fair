@@ -1,11 +1,21 @@
 import 'package:flutter/material.dart';
 
-/// Shown instead of the app when its environment cannot start safely (no or
-/// wrong API address, or a mismatched build). Makes no network requests.
+/// Shown instead of the app when it cannot start safely: no or wrong API
+/// address or a mismatched build (no retry), or a start-up step that failed
+/// (with [onRetry]). Makes no network requests itself.
 class ConfigurationErrorApp extends StatelessWidget {
-  const ConfigurationErrorApp({required this.message, super.key});
+  const ConfigurationErrorApp({
+    required this.message,
+    this.title = 'App configuration error',
+    this.onRetry,
+    super.key,
+  });
 
   final String message;
+  final String title;
+
+  /// Shows a Retry button when set.
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -21,10 +31,13 @@ class ConfigurationErrorApp extends StatelessWidget {
                 children: [
                   const Icon(Icons.settings_suggest_outlined, size: 48),
                   const SizedBox(height: 16),
-                  const Text(
-                    'App configuration error',
-                    key: Key('configuration_error_title'),
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                  Text(
+                    title,
+                    key: const Key('configuration_error_title'),
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                    ),
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 8),
@@ -33,6 +46,14 @@ class ConfigurationErrorApp extends StatelessWidget {
                     key: const Key('configuration_error_message'),
                     textAlign: TextAlign.center,
                   ),
+                  if (onRetry != null) ...[
+                    const SizedBox(height: 24),
+                    FilledButton(
+                      key: const Key('configuration_error_retry'),
+                      onPressed: onRetry,
+                      child: const Text('Retry'),
+                    ),
+                  ],
                 ],
               ),
             ),

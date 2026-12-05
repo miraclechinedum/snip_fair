@@ -33,6 +33,64 @@ $ flutter run --flavor production --target lib/main_production.dart
 
 _\*Snipfair works on iOS, Android, Web, and Windows._
 
+### Environment configuration (`.env`)
+
+Each flavor reads only its own values from the bundled `.env` (see
+`.env.example` for every name). `.env` is bundled into **every** build and is
+readable by anyone with the app, so it holds public values only.
+
+| Flavor | API | Realtime (Pusher, public) |
+|---|---|---|
+| development | `DEV_API_BASE_URL` | `DEV_PUSHER_APP_KEY`, `DEV_PUSHER_APP_CLUSTER` |
+| staging | `STAGING_API_BASE_URL` | `STAGING_PUSHER_APP_KEY`, `STAGING_PUSHER_APP_CLUSTER` |
+| production | `PROD_API_BASE_URL` | `PROD_PUSHER_APP_KEY`, `PROD_PUSHER_APP_CLUSTER` |
+
+- The Pusher key and cluster must be those of the Pusher app the matching
+  Laravel environment broadcasts with (its `PUSHER_APP_KEY` /
+  `PUSHER_APP_CLUSTER`).
+- No build falls back to another environment's values. Realtime is off
+  (push notifications + polling keep working) when the flavor's key is empty,
+  its cluster is missing, or its key is the same as another environment's.
+  A debug build logs why, naming the `.env` key only.
+- Never put a Pusher secret (`PUSHER_APP_SECRET` or any `*PUSHER*SECRET*`) in
+  `.env`: the app refuses to start. Laravel signs channel subscriptions.
+- `.env` is an asset: after changing it, stop the app and run it again (hot
+  reload does not pick it up).
+
+### Face verification key (Veris, build time — never in `.env`)
+
+The Veris license key is injected at **build time** and is never committed,
+put in `.env`, sent by the backend or logged. Put it in a git-ignored
+`veris.local.json` (`{"VERIS_LICENSE_KEY": "veris_sandbox_…"}`), then:
+
+```
+flutter run --flavor development -t lib/main_development.dart --dart-define-from-file=veris.local.json
+flutter build apk --flavor development -t lib/main_development.dart --dart-define-from-file=veris.local.json
+```
+
+**Production (live key).** The live key lives in its own git-ignored file,
+`veris.production.local.json` (`{"VERIS_LICENSE_KEY": "veris_live_…"}`,
+`chmod 600`), never in `veris.local.json`. Build with:
+
+```
+bash scripts/build_production_internal.sh          # AAB + IPA (or: android | ios)
+```
+
+The script refuses a missing, tracked, world-readable or non-live file, never
+prints the key, and afterwards regenerates the git-ignored iOS config files
+(`ios/Flutter/Generated.xcconfig`, `flutter_export_environment.sh`) where Flutter
+stores dart-defines. It never uploads. A `production` flavor build ignores a
+sandbox key (face verification shows as not available).
+
+(or `--dart-define=VERIS_LICENSE_KEY=…`). Use the same key as the backend's
+`VERIS_LICENSE_KEY`: its prefix (`veris_sandbox_` / `veris_live_`) must match
+the backend's environment, or no capture starts. A build without a key shows
+face verification as not available. Sandbox results are never accepted by
+Veris (`SANDBOX_RESULT_REJECTED`), so a sandbox build can test the capture
+flow but never verify an account. Live keys work only for registered app ids
+(`com.snipfair.app`; `com.snipfair.app.dev` if registered). Use a physical
+device (Android first), `veris_capture` 1.3.0.
+
 ---
 
 ## Running Tests 🧪

@@ -1,3 +1,4 @@
+import 'package:snip_fair/core/errors/domain_error.dart';
 import 'dart:ui';
 import 'dart:async';
 import 'package:bloc/bloc.dart';
@@ -67,6 +68,7 @@ class SearchCubit extends Cubit<SearchState> {
   Future<void> fetchCategories() async {
     emit(state.copyWith(categories: const ProcessState.loading()));
     final response = await _appointmentRepository.fetchWorkCategories();
+    if (isClosed) return;
     response.when(
       success: (data) {
         emit(
@@ -114,6 +116,7 @@ class SearchCubit extends Cubit<SearchState> {
       minPrice: state.priceRange?.min?.toString(),
       maxPrice: state.priceRange?.max?.toString(),
     );
+    if (isClosed) return;
     response.when(
       success: (data) {
         final mergedData = isInitial
@@ -212,6 +215,7 @@ class SearchCubit extends Cubit<SearchState> {
       minPrice: state.priceRange?.min?.toString(),
       maxPrice: state.priceRange?.max?.toString(),
     );
+    if (isClosed) return;
     response.when(
       success: (data) {
         final mergedData = isInitial
@@ -279,7 +283,7 @@ class SearchCubit extends Cubit<SearchState> {
       failure: (error) {
         // Optionally handle error state if needed
         Fluttertoast.showToast(
-          msg: error.errorResponse?.message ?? 'Action failed',
+          msg: DomainError.from(error, fallback: 'Action failed').message,
         );
         return null;
       },
@@ -301,7 +305,7 @@ class SearchCubit extends Cubit<SearchState> {
       failure: (error) {
         // Optionally handle error state if needed
         Fluttertoast.showToast(
-          msg: error.errorResponse?.message ?? 'Action failed',
+          msg: DomainError.from(error, fallback: 'Action failed').message,
         );
         return null;
       },

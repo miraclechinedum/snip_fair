@@ -665,6 +665,10 @@ class _FakeHttpService implements HttpService {
   final List<RequestOptions> requests;
 
   @override
+  Dio retryingClient({bool requireAuth = true, bool optionalAuth = false}) =>
+      client(requireAuth: requireAuth, optionalAuth: optionalAuth);
+
+  @override
   Dio client({
     bool requireAuth = true,
     bool optionalAuth = false,

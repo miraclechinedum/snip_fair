@@ -1,4 +1,7 @@
+import 'package:snip_fair/core/domain/entities/appointment_lifecycle/counterparty_block_state.dart';
 import 'package:json_annotation/json_annotation.dart';
+import 'package:snip_fair/core/domain/entities/appointment_lifecycle/appointment_lifecycle.dart';
+import 'package:snip_fair/core/utils/json_coercion.dart';
 import 'package:snip_fair/core/domain/entities/apointment/customer.dart';
 import 'package:snip_fair/core/domain/entities/customer_appointment_list/stylist.dart';
 import 'package:snip_fair/core/domain/entities/customer_appointment_list/appointment_card_payment.dart';
@@ -7,6 +10,8 @@ import 'package:snip_fair/core/domain/entities/customer_appointment_list/portfol
 export 'package:snip_fair/core/domain/entities/customer_appointment_list/appointment_card_payment.dart';
 
 part 'customer_appointment.g.dart';
+
+double? _doubleOrNull(dynamic v) => toNumOrNull(v)?.toDouble();
 
 @JsonSerializable()
 class CustomerAppointment {
@@ -39,6 +44,9 @@ class CustomerAppointment {
     this.tipAmount,
     this.tippedAt,
     this.cardPayment,
+    this.lifecycle,
+    this.counterpartyIdentityVerified,
+    this.counterpartyBlockState,
   });
 
   /// The generated mapping, plus the optional `card_payment` of an unpaid
@@ -47,7 +55,7 @@ class CustomerAppointment {
       _$CustomerAppointmentFromJson(json)
         ..cardPayment = AppointmentCardPayment.tryParse(json['card_payment']);
   int? id;
-  @JsonKey(name: 'stylist_id')
+  @JsonKey(name: 'stylist_id', fromJson: toStringOrNull)
   String? stylistId;
   @JsonKey(name: 'customer_id')
   dynamic customerId;
@@ -86,10 +94,28 @@ class CustomerAppointment {
   Customer? customer;
   @JsonKey(name: 'distance_from_stylist')
   String? distanceFromStylist;
-  @JsonKey(name: 'tip_amount')
+  /// Laravel sends decimals as strings (`"25.00"`) or numbers.
+  @JsonKey(name: 'tip_amount', fromJson: _doubleOrNull)
   double? tipAmount;
   @JsonKey(name: 'tipped_at')
   DateTime? tippedAt;
+
+  /// Lifecycle v1/v2 state and the actions the customer may take. Null on
+  /// older backends (then the status-based UI applies).
+  @JsonKey(fromJson: lifecycleFromJson, toJson: lifecycleToJson)
+  AppointmentLifecycle? lifecycle;
+
+  /// Whether the stylist's identity is verified (server's word only).
+  @JsonKey(name: 'counterparty_identity_verified', fromJson: parseFlexibleBool)
+  bool? counterpartyIdentityVerified;
+
+  /// none | blocked_by_me | blocked_by_them, relative to the signed-in
+  /// participant (see [blockState]).
+  @JsonKey(name: 'counterparty_block_state')
+  String? counterpartyBlockState;
+
+  CounterpartyBlockState get blockState =>
+      CounterpartyBlockState.parse(counterpartyBlockState);
 
   /// What happened to the card payment of this booking while it is unpaid
   /// (`processing`); null for every other booking.

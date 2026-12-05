@@ -14,6 +14,9 @@ sealed class StylistProfile with _$StylistProfile {
     @JsonKey(name: 'years_of_experience') int? yearsOfExperience,
     @JsonKey(name: 'identification_id') String? identificationId,
     @JsonKey(name: 'identification_file') String? identificationFile,
+    /// The stylist's own payload: whether an ID document is on file
+    /// (`identification_id` is masked, e.g. `****1234`).
+    @JsonKey(name: 'has_identity_document') bool? hasIdentityDocument,
     @JsonKey(name: 'visits_count') int? visitsCount,
     String? status,
     @JsonKey(name: 'is_available') bool? isAvailable,
@@ -26,4 +29,18 @@ sealed class StylistProfile with _$StylistProfile {
 
   factory StylistProfile.fromJson(Map<String, dynamic> json) =>
       _$StylistProfileFromJson(json);
+}
+
+extension StylistIdentityDocument on StylistProfile? {
+  /// Whether the stylist submitted an ID document for manual review:
+  /// `has_identity_document` when the backend sends it, otherwise a
+  /// (possibly masked) `identification_id`.
+  bool get hasSubmittedIdentityDocument {
+    final profile = this;
+    if (profile == null) return false;
+    final flag = profile.hasIdentityDocument;
+    if (flag != null) return flag;
+    final id = profile.identificationId?.trim() ?? '';
+    return id.isNotEmpty;
+  }
 }

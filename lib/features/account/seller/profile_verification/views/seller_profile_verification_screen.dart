@@ -1,3 +1,4 @@
+import 'package:snip_fair/core/errors/domain_error.dart';
 import 'dart:io';
 import 'package:flutter_svg/svg.dart';
 import 'package:iconsax/iconsax.dart';
@@ -16,7 +17,6 @@ import 'package:snip_fair/core/presentation/widgets/dialogs.dart';
 import 'package:snip_fair/core/presentation/theme/app_colors.dart';
 import 'package:snip_fair/core/presentation/widgets/app_text.dart';
 import 'package:snip_fair/core/presentation/theme/app_textstyle.dart';
-import 'package:snip_fair/core/errors/exception/remote_exception.dart';
 import 'package:snip_fair/core/presentation/widgets/custom_appbar.dart';
 import 'package:snip_fair/core/data/repositories/profile_repository.dart';
 import 'package:snip_fair/core/presentation/widgets/buttons/buttons.dart';
@@ -85,10 +85,7 @@ class SellerProfileVerificationScreen extends StatelessWidget implements AutoRou
                         AppHelper.showAppDialog<void>(
                           context,
                           OnFailDialogContent(
-                            subtext: (state.submitState.error! as RemoteException)
-                                    .errorResponse
-                                    ?.message ??
-                                '',
+                            subtext: DomainError.from(state.submitState.error).message,
                             onDoneCallback: (_) {},
                           ),
                         );
@@ -119,6 +116,9 @@ class SellerProfileVerificationScreen extends StatelessWidget implements AutoRou
                 12.verticalSpace,
                 SellerProfileCompletedCompactView(
                   profileCompleteness: profile?.profileCompleteness ?? ProfileCompleteness(),
+                  account: context.select(
+                    (SellerProfileMgtCubit cubit) => cubit.state.stylistAccount,
+                  ),
                 ),
                 24.verticalSpace,
                 SellerProfileAvatar(
@@ -464,9 +464,7 @@ class _SaveSocialLinksBar extends StatelessWidget {
                 AppHelper.showAppDialog<void>(
                   context,
                   OnFailDialogContent(
-                    subtext: error is RemoteException
-                        ? error.errorResponse?.message ?? ''
-                        : '',
+                    subtext: DomainError.from(error).message,
                     onDoneCallback: (_) {},
                   ),
                 );

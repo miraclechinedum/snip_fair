@@ -1,5 +1,6 @@
 // ignore_for_file: always_use_package_imports
 
+import 'package:snip_fair/core/errors/domain_error.dart';
 import 'package:flutter/material.dart';
 
 import '../../presentation/widgets/dialogs.dart';
@@ -43,8 +44,13 @@ mixin ErrorListenerMixin implements LocalErrorListener, RemoteErrorListener {
     BuildContext context,
     RemoteException exception,
   ) {
-    // An empty server message (e.g. a body with no "message") falls back too.
-    final message = exception.errorResponse?.message.trim() ?? '';
+    // Known codes get their own wording (e.g. GOOGLE_SIGN_IN_UNAVAILABLE,
+    // MAIL_DELIVERY_FAILED); otherwise the server's message. An empty server
+    // message (e.g. a body with no "message") falls back too.
+    final domain = DomainError.from(exception, fallback: '');
+    final message = domain.message.isNotEmpty
+        ? domain.message
+        : exception.errorResponse?.message.trim() ?? '';
     _showErrorAlertDialog(
       context: context,
       message: message.isNotEmpty ? message : 'An unexpected error occurred',

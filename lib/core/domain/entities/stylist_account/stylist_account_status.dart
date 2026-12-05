@@ -68,6 +68,7 @@ class StylistAccountStatus extends Equatable {
     this.isAvailable,
     this.requirements = const [],
     this.missingRequirements = const [],
+    this.completionPercent,
     this.message,
   });
 
@@ -81,6 +82,10 @@ class StylistAccountStatus extends Equatable {
   final bool? isAvailable;
   final List<StylistAccountRequirement> requirements;
   final List<String> missingRequirements;
+
+  /// `completion_percent` as sent: the share of required steps complete
+  /// (0-100). Admin approval is not a step — see [approvalStatus].
+  final int? completionPercent;
   final String? message;
 
   /// Null unless [json] is a map with a boolean `is_active` — without it the
@@ -94,6 +99,7 @@ class StylistAccountStatus extends Equatable {
     final missing = json['missing_requirements'];
     final message = json['message'];
     final approval = json['approval_status'];
+    final percent = json['completion_percent'];
     return StylistAccountStatus(
       isActive: isActive,
       state: StylistAccountState.fromApi(rawState),
@@ -110,9 +116,9 @@ class StylistAccountStatus extends Equatable {
               .whereType<StylistAccountRequirement>()
               .toList()
           : const [],
-      missingRequirements: missing is List
-          ? missing.whereType<String>().toList()
-          : const [],
+      missingRequirements:
+          missing is List ? missing.whereType<String>().toList() : const [],
+      completionPercent: percent is num ? percent.toInt().clamp(0, 100) : null,
       message: message is String && message.trim().isNotEmpty
           ? message.trim()
           : null,
@@ -133,6 +139,29 @@ class StylistAccountStatus extends Equatable {
     ];
   }
 
+  /// Profile completion, 0-100, from the backend: `completion_percent` when
+  /// sent, otherwise the share of completed [requirements] (rounded down, as
+  /// the backend does). Null when the backend listed no requirements.
+  int? get percentComplete {
+    if (completionPercent != null) return completionPercent;
+    if (requirements.isEmpty) return null;
+    final done = requirements.where((r) => r.completed).length;
+    return done * 100 ~/ requirements.length;
+  }
+
+  /// Every required step is complete, per the backend. Independent of admin
+  /// approval and availability.
+  /// Unknown (nothing sent) counts as not complete.
+  bool get isVerificationComplete =>
+      verificationComplete ??
+      (requirements.isNotEmpty && outstandingRequirements.isEmpty);
+
+  /// The first incomplete step, in the backend's order (the "next step").
+  StylistAccountRequirement? get nextRequirement {
+    final outstanding = outstandingRequirements;
+    return outstanding.isEmpty ? null : outstanding.first;
+  }
+
   @override
   List<Object?> get props => [
         isActive,
@@ -143,6 +172,7 @@ class StylistAccountStatus extends Equatable {
         isAvailable,
         requirements,
         missingRequirements,
+        completionPercent,
         message,
       ];
 }

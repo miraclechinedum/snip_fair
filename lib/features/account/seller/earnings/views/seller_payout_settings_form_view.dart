@@ -1,3 +1,4 @@
+import 'package:snip_fair/core/errors/domain_error.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -8,7 +9,6 @@ import 'package:snip_fair/core/presentation/theme/app_colors.dart';
 import 'package:snip_fair/core/presentation/widgets/app_text.dart';
 import 'package:snip_fair/core/presentation/widgets/modal_pill.dart';
 import 'package:snip_fair/core/presentation/theme/app_textstyle.dart';
-import 'package:snip_fair/core/errors/exception/remote_exception.dart';
 import 'package:snip_fair/core/presentation/widgets/buttons/custom_button.dart';
 import 'package:snip_fair/features/account/seller/earnings/cubit/earnings_cubit.dart';
 import 'package:snip_fair/features/account/seller/profile_management/cubit/seller_profile_mgt_cubit.dart';
@@ -235,10 +235,7 @@ class SellerPayoutSettingsFormWidget extends StatelessWidget {
                   AppHelper.showAppDialog<void>(
                     context,
                     OnFailDialogContent(
-                      subtext: (state.updatePayoutSettingState.error! as RemoteException)
-                              .errorResponse
-                              ?.message ??
-                          '',
+                      subtext: DomainError.from(state.updatePayoutSettingState.error, fallback: DomainError.genericMessage).message,
                       onDoneCallback: (_) {},
                     ),
                   );

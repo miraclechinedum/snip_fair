@@ -1,9 +1,9 @@
 import 'package:iconsax/iconsax.dart';
 import 'package:flutter/material.dart';
+import 'package:snip_fair/core/domain/entities/stylist_account/stylist_account_status.dart';
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:snip_fair/core/di/injector.dart';
 import 'package:snip_fair/core/utils/utils.dart';
 import 'package:snip_fair/core/routing/routes.gr.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
@@ -13,12 +13,14 @@ import 'package:snip_fair/core/presentation/cubit/app_cubit.dart';
 import 'package:snip_fair/core/presentation/widgets/dialogs.dart';
 import 'package:snip_fair/core/presentation/theme/app_colors.dart';
 import 'package:snip_fair/core/presentation/widgets/app_text.dart';
-import 'package:snip_fair/core/utils/environment/environment.dart';
-import 'package:snip_fair/core/errors/exception/remote_exception.dart';
-import 'package:snip_fair/core/utils/preferences/app_preferences.dart';
+import 'package:snip_fair/core/errors/domain_error.dart';
 import 'package:snip_fair/core/domain/entities/apointment/customer.dart';
 import 'package:snip_fair/core/presentation/widgets/support_webview_widget.dart';
 import 'package:snip_fair/features/conversations/cubit/conversations_cubit.dart';
+import 'package:snip_fair/features/safety/views/blocked_users_screen.dart';
+import 'package:snip_fair/features/account/face_verification/views/face_verification_screen.dart';
+import 'package:snip_fair/features/account/identity_verification/views/identity_verification_screen.dart';
+import 'package:snip_fair/features/safety/views/safety_reports_screen.dart';
 import 'package:snip_fair/features/account/seller/shared/profile_completeness_compact_view.dart';
 import 'package:snip_fair/features/account/seller/profile_management/cubit/seller_profile_mgt_cubit.dart';
 import 'package:snip_fair/features/account/customer/profile_management/cubit/customer_profile_mgt_cubit.dart';
@@ -268,6 +270,26 @@ class AccountMainScreen extends StatelessWidget {
                   },
                 ),
               ],
+              // Both roles: identity verification status / start.
+              ListTile(
+                key: const Key('account-identity-verification'),
+                leading: const Icon(Iconsax.verify),
+                title: const AppText(
+                  text: 'Identity verification',
+                  fontSize: 16,
+                  fontWeight: FontWeight.w500,
+                ),
+                onTap: () => openIdentityVerification(context),
+              ),
+              // Both roles: optional face (liveness) check. Hidden until
+              // the provider SDK ships in this app.
+              const FaceVerificationAccountTile(
+                title: AppText(
+                  text: 'Face verification',
+                  fontSize: 16,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
               ListTile(
                 leading: const Icon(Iconsax.message),
                 title: const AppText(
@@ -288,16 +310,36 @@ class AccountMainScreen extends StatelessWidget {
                   fontWeight: FontWeight.w500,
                 ),
                 onTap: () {
-                  final token = getIt<LocalKeyStorage>().accessToken;
-                  final supportUrl = Environment().config.apiHost.replaceAll('api', 'disputes');
+                  // Signed in with a one-time session code, not the token.
                   context.router.pushWidget(
-                    SupportWebViewWidget(
-                      authToken: token!,
+                    const SupportWebViewWidget(
                       title: 'Disputes',
-                      supportUrl: supportUrl,
+                      webPath: 'disputes',
                     ),
                   );
                 },
+              ),
+              ListTile(
+                leading: const Icon(Iconsax.shield_tick),
+                title: const AppText(
+                  text: 'My safety reports',
+                  fontSize: 16,
+                  fontWeight: FontWeight.w500,
+                ),
+                onTap: () => context.router.pushWidget(
+                  const SafetyReportsScreen(),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.block),
+                title: const AppText(
+                  text: 'Blocked users',
+                  fontSize: 16,
+                  fontWeight: FontWeight.w500,
+                ),
+                onTap: () => context.router.pushWidget(
+                  const BlockedUsersScreen(),
+                ),
               ),
               ListTile(
                 leading: const Icon(Iconsax.message_question),
@@ -307,13 +349,8 @@ class AccountMainScreen extends StatelessWidget {
                   fontWeight: FontWeight.w500,
                 ),
                 onTap: () {
-                  final token = getIt<LocalKeyStorage>().accessToken;
-                  final supportUrl = Environment().config.apiHost.replaceAll('api', 'support');
                   context.router.pushWidget(
-                    SupportWebViewWidget(
-                      authToken: token!,
-                      supportUrl: supportUrl,
-                    ),
+                    const SupportWebViewWidget(webPath: 'support'),
                   );
                 },
               ),
@@ -496,8 +533,11 @@ class AccountMainScreen extends StatelessWidget {
 
                     if (profileCompleteness == null) return const SizedBox();
 
-                    final isProfileComplete =
-                        AppHelper.isStylistProfileComplete(profileCompleteness);
+                    // Admin approval as the backend reports it. Profile
+                    // completion is a separate requirement (dashboard card).
+                    final approval = state.stylistAccount?.approvalStatus ??
+                        state.profileDetails.data?.user?.stylistProfile?.status;
+                    final approved = approval == 'approved';
                     return GestureDetector(
                       onTap: () {
                         context.pushRoute(const SellerProfileVerificationRoute());
@@ -523,42 +563,25 @@ class AccountMainScreen extends StatelessWidget {
                               fontWeight: FontWeight.w500,
                             ),
                             const SizedBox(width: 4),
-                            if (isProfileComplete)
-                              Container(
-                                decoration: BoxDecoration(
-                                  color: Colors.green,
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 2,
-                                ),
-                                child: const AppText(
-                                  text: 'Approved',
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              )
-                            else
-                              Container(
-                                decoration: BoxDecoration(
-                                  color: Colors.orange,
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 2,
-                                ),
-                                child: AppText(
-                                  text: state.profileDetails.data?.user?.stylistProfile?.status
-                                          .capitalizeFirstLetter() ??
-                                      '',
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                ),
+                            Container(
+                              decoration: BoxDecoration(
+                                color: approved ? Colors.green : Colors.orange,
+                                borderRadius: BorderRadius.circular(12),
                               ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              child: AppText(
+                                key: const Key('menu_approval_status'),
+                                text: approved
+                                    ? 'Approved'
+                                    : (approval ?? '').capitalizeFirstLetter(),
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -604,10 +627,12 @@ class AccountMainScreen extends StatelessWidget {
                               AppHelper.showAppDialog(
                                 context,
                                 OnFailDialogContent(
-                                  subtext: (state.updateAvailabilityState.error! as RemoteException)
-                                          .errorResponse
-                                          ?.message ??
-                                      '',
+                                  // Mapped by code (e.g. STYLIST_NOT_ELIGIBLE: "Your
+                                  // profile must be approved before you can accept
+                                  // bookings"); no unchecked cast.
+                                  subtext: DomainError.from(
+                                    state.updateAvailabilityState.error,
+                                  ).message,
                                   onDoneCallback: (_) {},
                                 ),
                               );
@@ -645,6 +670,27 @@ class AccountMainScreen extends StatelessWidget {
                     ],
                   ),
                 ),
+                // Availability alone does not make the account active: say
+                // so whenever the backend reports it inactive.
+                if (state.stylistAccount != null &&
+                    !state.stylistAccount!.isActive)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6, left: 12, right: 12),
+                    child: AppText(
+                      key: const Key('menu_account_inactive_note'),
+                      text: state.stylistAccount!.state ==
+                              StylistAccountState.incomplete
+                          ? 'Account inactive: '
+                              '${state.stylistAccount!.outstandingRequirements.length} '
+                              'required step(s) left. Customers cannot find '
+                              'or book you yet.'
+                          : state.stylistAccount!.message ??
+                              'Your account is not active yet.',
+                      fontSize: 12,
+                      color: AppColors.warningText,
+                      letterSpacing: 0,
+                    ),
+                  ),
               ],
             ),
           ),

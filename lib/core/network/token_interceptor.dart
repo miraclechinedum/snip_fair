@@ -2,14 +2,20 @@
 
 import 'package:dio/dio.dart';
 import 'package:snip_fair/core/di/injector.dart';
-import 'package:snip_fair/core/presentation/cubit/app_cubit.dart';
+import 'package:snip_fair/core/services/session_status_holder.dart';
 import 'package:snip_fair/core/utils/preferences/app_preferences.dart';
 
 class TokenInterceptor extends Interceptor {
   TokenInterceptor({
     required this.requireAuth,
     this.optionalAuth = false,
-  });
+    SessionStatusHolder? session,
+    String? Function()? readToken,
+  })  : _session = session,
+        _readToken = readToken;
+
+  final SessionStatusHolder? _session;
+  final String? Function()? _readToken;
 
   final bool requireAuth;
 
@@ -23,7 +29,11 @@ class TokenInterceptor extends Interceptor {
     RequestOptions options,
     RequestInterceptorHandler handler,
   ) async {
-    final token = getIt<LocalKeyStorage>().accessToken;
+    // Read per request: one Dio instance serves many requests across
+    // logins, so the token is never captured at construction.
+    final token = _readToken != null
+        ? _readToken()
+        : getIt<LocalKeyStorage>().accessToken;
 
     if (optionalAuth) {
       // Attach the token ONLY when the app is actually in an authenticated
@@ -31,9 +41,12 @@ class TokenInterceptor extends Interceptor {
       // taps "guest mode" later, or a logout leaves the token behind), and
       // sending a stale token on a guest-mode request has caused the backend
       // to 500 rather than treat the request as anonymous. So we check the
-      // live auth state, not just token presence.
-      final isAuthed = getIt.isRegistered<AppCubit>() &&
-          getIt<AppCubit>().state.status == AuthStatus.authenticated;
+      // live auth state, not just token presence. The live state is the
+      // SessionStatusHolder the real AppCubit keeps current —
+      // `getIt<AppCubit>()` would build a new cubit that is always
+      // `unknown`.
+      final isAuthed =
+          (_session ?? registeredSessionStatus)?.isAuthenticated ?? false;
       if (token != null && isAuthed) {
         options.headers['Authorization'] = 'Bearer $token';
       }

@@ -26,14 +26,16 @@ void main() {
       expect(destination.conversationId, '314');
     });
 
-    test('routes a legacy payment_request type into the conversation too', () {
+    test('a payment_request row opens the conversations list', () {
+      // Its type_identifier is the payment request's id (as in pushes), not a
+      // conversation id: it must never open conversation 88 by mistake.
       final destination = resolveNotificationDestination(
         type: 'payment_request',
         typeIdentifier: 88,
       );
 
-      expect(destination.kind, NotificationDestinationKind.conversation);
-      expect(destination.conversationId, '88');
+      expect(destination.kind, NotificationDestinationKind.conversationList);
+      expect(destination.conversationId, isNull);
     });
 
     test('falls back to the list only when the identifier is missing', () {

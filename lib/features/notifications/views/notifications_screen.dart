@@ -2,16 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:snip_fair/core/di/injector.dart';
 import 'package:snip_fair/core/utils/utils.dart';
 import 'package:snip_fair/core/routing/routes.gr.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:snip_fair/core/presentation/cubit/app_cubit.dart';
 import 'package:snip_fair/core/presentation/widgets/app_text.dart';
-import 'package:snip_fair/core/utils/environment/environment.dart';
 import 'package:very_good_infinite_list/very_good_infinite_list.dart';
-import 'package:snip_fair/core/utils/preferences/app_preferences.dart';
 import 'package:snip_fair/core/presentation/widgets/custom_appbar.dart';
+import 'package:snip_fair/core/presentation/widgets/list_load_error.dart';
 import 'package:snip_fair/core/presentation/widgets/buttons/custom_button.dart';
 import 'package:snip_fair/core/presentation/widgets/support_webview_widget.dart';
 import 'package:snip_fair/features/conversations/cubit/conversations_cubit.dart';
@@ -27,15 +25,40 @@ class NotificationsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const CustomAppBar(
+      appBar: CustomAppBar(
         title: 'Notifications',
+        actions: [
+          BlocBuilder<NotificationsCubit, NotificationsState>(
+            buildWhen: (p, c) => p.unreadCount != c.unreadCount,
+            builder: (context, _) {
+              final cubit = context.read<NotificationsCubit>();
+              if (cubit.unreadCount == 0) return const SizedBox.shrink();
+              return TextButton(
+                key: const ValueKey('notifications-mark-all-read'),
+                onPressed: () async {
+                  final ok = await cubit.markAllAsRead();
+                  if (!ok && context.mounted) {
+                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                      const SnackBar(
+                        content: Text("Couldn't mark them as read. Try again."),
+                      ),
+                    );
+                  }
+                },
+                child: const Text('Mark all as read'),
+              );
+            },
+          ),
+        ],
       ),
       body: SafeArea(
         child: RefreshIndicator(
           onRefresh: () async {
-            context
-                .read<NotificationsCubit>()
-                .fetchNotifications(isInitial: true);
+            final cubit = context.read<NotificationsCubit>();
+            await Future.wait([
+              cubit.fetchNotifications(isInitial: true),
+              cubit.fetchUnreadCount(),
+            ]);
           },
           child: SingleChildScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
@@ -47,13 +70,34 @@ class NotificationsScreen extends StatelessWidget {
               ),
               child: BlocBuilder<NotificationsCubit, NotificationsState>(
                 builder: (context, state) {
-                  if (state.notificationsListState.isLoading) {
+                  // A refresh keeps the list on screen (no blank spinner,
+                  // no lost scroll position); the spinner is for a first load.
+                  if (state.notificationsListState.isLoading &&
+                      state.notificationsListState.data == null) {
                     return const SizedBox(
                       height: 400,
                       child: Center(child: CircularProgressIndicator()),
                     );
                   }
-                  final notifications = state.notificationsListState.data ?? [];
+                  final listState = state.notificationsListState;
+                  final notifications = listState.data ?? [];
+                  // A failed first load is not "no notifications": say so
+                  // and offer a retry (pull-to-refresh also works).
+                  if (listState.hasError && notifications.isEmpty) {
+                    return ListLoadError(
+                      key: const Key('notifications_load_error'),
+                      title: "Couldn't load your notifications",
+                      error: listState.error,
+                      // The screen's own scroll view carries the refresh.
+                      scrollable: false,
+                      onRetry: () {
+                        final cubit = context.read<NotificationsCubit>();
+                        cubit
+                          ..fetchNotifications(isInitial: true)
+                          ..fetchUnreadCount();
+                      },
+                    );
+                  }
                   if (notifications.isEmpty) {
                     return const Center(child: Text('No Notifications Items'));
                   }
@@ -77,7 +121,10 @@ class NotificationsScreen extends StatelessWidget {
                       hasReachedMax: state.paginationData.hasReachedMax,
                       itemBuilder: (context, index) {
                         final notification = notifications[index];
-                        return NotificationTile(notification: notification);
+                        return NotificationTile(
+                          key: ValueKey('notification-${notification.id}'),
+                          notification: notification,
+                        );
                       },
                       separatorBuilder: (_, __) => const SizedBox(height: 12),
                       itemCount: notifications.length,
@@ -106,30 +153,20 @@ class NotificationTile extends StatefulWidget {
 }
 
 class _NotificationTileState extends State<NotificationTile> {
-  bool _isRead = false;
-
-  @override
-  void didChangeDependencies() {
-    if (widget.notification.isRead ?? false) {
-      _isRead = true;
-    }
-    super.didChangeDependencies();
-  }
+  /// From the cubit's list (updated at once by markNotificationAsRead), so
+  /// the tile, the list and the badge never disagree.
+  bool get _isRead => widget.notification.isRead ?? false;
 
   void _markAsRead() {
-    if (!_isRead) {
-      setState(() {
-        _isRead = true;
-      });
-      context
-          .read<NotificationsCubit>()
-          .markNotificationAsRead(widget.notification.id!);
+    final id = widget.notification.id;
+    if (!_isRead && id != null) {
+      context.read<NotificationsCubit>().markNotificationAsRead(id);
     }
   }
 
   void _showNotificationDialog() {
     _markAsRead();
-    showDialog(
+    showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: Colors.white,
@@ -187,7 +224,7 @@ class _NotificationTileState extends State<NotificationTile> {
       }
     }
 
-    conversationsCubit.startPollingMessages(conversationId);
+    // The chat screen starts (and stops) its own message polling.
     context.router.push(
       ConvesationChatRoute(
         conversationId: conversationId,
@@ -233,15 +270,8 @@ class _NotificationTileState extends State<NotificationTile> {
         context.router.push(ConversationListRoute());
 
       case NotificationDestinationKind.dispute:
-        final token = getIt<LocalKeyStorage>().accessToken;
-        if (token == null) return;
-        final supportUrl =
-            Environment().config.apiHost.replaceAll('api', 'disputes');
         context.router.pushWidget(
-          SupportWebViewWidget(
-            supportUrl: supportUrl,
-            authToken: token,
-          ),
+          const SupportWebViewWidget(title: 'Disputes', webPath: 'disputes'),
         );
 
       case NotificationDestinationKind.none:

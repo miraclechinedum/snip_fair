@@ -1,3 +1,4 @@
+import 'package:snip_fair/core/errors/domain_error.dart';
 import 'package:bloc/bloc.dart';
 import 'package:equatable/equatable.dart';
 import 'package:fluttertoast/fluttertoast.dart';
@@ -17,12 +18,23 @@ class ExploreCubit extends Cubit<ExploreState> {
 
   final AppointmentRepository _appointmentRepository;
 
+  /// Loads every Explore section (initial load, pull-to-refresh, retry) and
+  /// completes when all requests have finished, successfully or not.
+  Future<void> loadAll() => Future.wait([
+        getTrendingServices(),
+        getTopRatedSellers(),
+        getMostPopularSellers(),
+        getCheapSellers(),
+        getNearbySellers(),
+      ]);
+
   Future<void> getTopRatedSellers() async {
     emit(state.copyWith(topRated: const ProcessState.loading()));
     final response = await _appointmentRepository.customerFetchStylists(
       perPage: '10',
       topRated: true,
     );
+    if (isClosed) return;
     response.when(
       success: (data) {
         emit(state.copyWith(topRated: ProcessState.success(data)));
@@ -39,6 +51,7 @@ class ExploreCubit extends Cubit<ExploreState> {
       perPage: '10',
       sort: '-favourite',
     );
+    if (isClosed) return;
     response.when(
       success: (data) {
         emit(state.copyWith(mostPopular: ProcessState.success(data)));
@@ -55,6 +68,7 @@ class ExploreCubit extends Cubit<ExploreState> {
       perPage: '10',
       sort: '+distance',
     );
+    if (isClosed) return;
     response.when(
       success: (data) {
         emit(state.copyWith(nearByStylists: ProcessState.success(data)));
@@ -71,6 +85,7 @@ class ExploreCubit extends Cubit<ExploreState> {
       perPage: '10',
       sort: '-max_price',
     );
+    if (isClosed) return;
     response.when(
       success: (data) {
         emit(state.copyWith(cheapStylists: ProcessState.success(data)));
@@ -87,6 +102,7 @@ class ExploreCubit extends Cubit<ExploreState> {
       perPage: '10',
       sort: '-available',
     );
+    if (isClosed) return;
     response.when(
       success: (data) {
         emit(state.copyWith(experiencedStylists: ProcessState.success(data)));
@@ -103,6 +119,7 @@ class ExploreCubit extends Cubit<ExploreState> {
       sort: '-trending',
       perPage: '10',
     );
+    if (isClosed) return;
     response.when(
       success: (data) {
         emit(
@@ -132,7 +149,7 @@ class ExploreCubit extends Cubit<ExploreState> {
       failure: (error) {
         // Optionally handle error state if needed
         Fluttertoast.showToast(
-          msg: error.errorResponse?.message ?? 'Action failed',
+          msg: DomainError.from(error, fallback: 'Action failed').message,
         );
         return null;
       },
@@ -154,7 +171,7 @@ class ExploreCubit extends Cubit<ExploreState> {
       failure: (error) {
         // Optionally handle error state if needed
         Fluttertoast.showToast(
-          msg: error.errorResponse?.message ?? 'Action failed',
+          msg: DomainError.from(error, fallback: 'Action failed').message,
         );
         return null;
       },

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:snip_fair/core/presentation/theme/app_colors.dart';
 
@@ -9,7 +11,9 @@ class ChatInputField extends StatefulWidget {
     super.key,
   });
 
-  final void Function(String text) onSend;
+  /// Sends [text]; a `false` result puts the text back in the field (the
+  /// message was not sent) unless the user has started typing again.
+  final FutureOr<bool?> Function(String text) onSend;
 
   /// Fires on every text change. Chat screen uses this to debounce a draft
   /// save into `ChatDraftService`.
@@ -39,12 +43,24 @@ class _ChatInputFieldState extends State<ChatInputField> {
     super.dispose();
   }
 
-  void _handleSend() {
-    final text = _controller.text.trim();
-    if (text.isEmpty) return;
+  bool _sending = false;
 
-    widget.onSend(text);
+  Future<void> _handleSend() async {
+    final text = _controller.text.trim();
+    if (text.isEmpty || _sending) return;
     _controller.clear();
+    _sending = true;
+    try {
+      final sent = await widget.onSend(text);
+      if (sent == false && mounted && _controller.text.isEmpty) {
+        _controller
+          ..text = text
+          ..selection = TextSelection.collapsed(offset: text.length);
+        widget.onChanged?.call(text);
+      }
+    } finally {
+      _sending = false;
+    }
   }
 
   @override

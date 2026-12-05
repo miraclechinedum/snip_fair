@@ -1,4 +1,6 @@
 import 'package:injectable/injectable.dart';
+import 'package:snip_fair/features/appointments/update_create_appointment/data/booking_attempt.dart';
+import 'package:snip_fair/core/domain/entities/appointment_lifecycle/appointment_lifecycle.dart';
 import 'package:snip_fair/core/network/api_result.dart';
 import 'package:snip_fair/core/domain/entities/tip/tip_response.dart';
 import 'package:snip_fair/core/data/models/remote/simple_response.dart';
@@ -80,21 +82,36 @@ abstract class AppointmentRepository {
 
   Future<ApiResult<List<WorkCategory>>> fetchWorkCategories();
 
+  /// [idempotencyKey]: the booking attempt's `Idempotency-Key` (see
+  /// `BookingAttempt`); a resend with the same key and details replays the
+  /// original answer instead of booking again.
   Future<ApiResult<CustomerAppointment>> createAppointment({
     required String portfolioId,
     required String date,
     required String time,
     String? note,
     String? address,
+    String? idempotencyKey,
   });
 
+  /// [idempotencyKey]: the booking attempt's `Idempotency-Key` (see
+  /// `BookingAttempt`); a resend with the same key and details replays the
+  /// original answer instead of booking again.
   Future<ApiResult<CheckoutPaymentData>> createAppointmentWithCard({
     required String portfolioId,
     required String date,
     required String time,
     String? note,
     String? address,
+    String? idempotencyKey,
   });
+
+  /// `GET /customer/appointment/book/attempts/{key}`: what the server knows
+  /// of the signed-in customer's booking sent with [idempotencyKey] (see
+  /// [BookingAttemptStatus]). Read-only.
+  Future<ApiResult<BookingAttemptStatus>> bookingAttemptStatus(
+    String idempotencyKey,
+  );
 
   /// `POST /customer/appointment/{id}/payment/card`: a new card payment
   /// attempt for the SAME unpaid booking, allowed only once Peach confirmed
@@ -152,6 +169,56 @@ abstract class AppointmentRepository {
     String id, {
     required double amount,
     String paymentMethod = 'wallet',
+  });
+
+  // -------------------------------------------------------------------------
+  // Lifecycle v2 (SAFETY_ARCHITECTURE.md §4)
+  // -------------------------------------------------------------------------
+
+  /// `POST /customer/appointment/{id}/meetup-code` → the 6-digit code,
+  /// returned in plaintext exactly once. Never log it.
+  Future<ApiResult<MeetupCode>> issueMeetupCode(String appointmentId);
+
+  /// `POST /customer/appointment/{id}/meetup/confirm` (idempotent).
+  Future<ApiResult<CustomerAppointment?>> confirmMeetup(String appointmentId);
+
+  /// `POST /customer/appointment/{id}/completion/confirm` (idempotent).
+  Future<ApiResult<CustomerAppointment?>> confirmCompletion(
+    String appointmentId,
+  );
+
+  /// `POST /customer/appointment/{id}/completion/report-issue` with
+  /// `{type: service_issue|safety_concern, description}`.
+  Future<ApiResult<IssueReportResult>> reportCompletionIssue(
+    String appointmentId, {
+    required String type,
+    required String description,
+  });
+
+  /// `PATCH /customer/appointment/{id}` with `{verdict: reschedule,
+  /// new_date: Y-m-d, new_time: "g:i A"}` (204).
+  Future<ApiResult<SimpleResponse>> requestReschedule(
+    String appointmentId, {
+    required String newDate,
+    required String newTime,
+  });
+
+  /// `POST /stylist/appointment/{id}/meetup/verify` with `{code}`.
+  Future<ApiResult<StylistAppointment?>> verifyMeetupCode(
+    String appointmentId, {
+    required String code,
+  });
+
+  /// `POST /stylist/appointment/{id}/completion/request`.
+  Future<ApiResult<StylistAppointment?>> requestCompletion(
+    String appointmentId,
+  );
+
+  /// `POST /stylist/appointment/{id}/reschedule/respond` with
+  /// `{decision: accept|decline}`.
+  Future<ApiResult<StylistAppointment?>> respondReschedule(
+    String appointmentId, {
+    required bool accept,
   });
 }
 
@@ -282,6 +349,7 @@ class AppointmentRepoImpl implements AppointmentRepository {
     required String time,
     String? note,
     String? address,
+    String? idempotencyKey,
   }) =>
       _remoteSource.createAppointment(
         portfolioId: portfolioId,
@@ -289,6 +357,7 @@ class AppointmentRepoImpl implements AppointmentRepository {
         time: time,
         note: note,
         address: address,
+        idempotencyKey: idempotencyKey,
       );
 
   @override
@@ -298,6 +367,7 @@ class AppointmentRepoImpl implements AppointmentRepository {
     required String time,
     String? note,
     String? address,
+    String? idempotencyKey,
   }) =>
       _remoteSource.createAppointmentWithCard(
         portfolioId: portfolioId,
@@ -305,7 +375,14 @@ class AppointmentRepoImpl implements AppointmentRepository {
         time: time,
         note: note,
         address: address,
+        idempotencyKey: idempotencyKey,
       );
+
+  @override
+  Future<ApiResult<BookingAttemptStatus>> bookingAttemptStatus(
+    String idempotencyKey,
+  ) =>
+      _remoteSource.bookingAttemptStatus(idempotencyKey);
 
   @override
   Future<ApiResult<CheckoutPaymentData>> retryAppointmentCardPayment(
@@ -401,4 +478,64 @@ class AppointmentRepoImpl implements AppointmentRepository {
         amount: amount,
         paymentMethod: paymentMethod,
       );
+
+  @override
+  Future<ApiResult<MeetupCode>> issueMeetupCode(String appointmentId) =>
+      _remoteSource.issueMeetupCode(appointmentId);
+
+  @override
+  Future<ApiResult<CustomerAppointment?>> confirmMeetup(
+    String appointmentId,
+  ) =>
+      _remoteSource.confirmMeetup(appointmentId);
+
+  @override
+  Future<ApiResult<CustomerAppointment?>> confirmCompletion(
+    String appointmentId,
+  ) =>
+      _remoteSource.confirmCompletion(appointmentId);
+
+  @override
+  Future<ApiResult<IssueReportResult>> reportCompletionIssue(
+    String appointmentId, {
+    required String type,
+    required String description,
+  }) =>
+      _remoteSource.reportCompletionIssue(
+        appointmentId,
+        type: type,
+        description: description,
+      );
+
+  @override
+  Future<ApiResult<SimpleResponse>> requestReschedule(
+    String appointmentId, {
+    required String newDate,
+    required String newTime,
+  }) =>
+      _remoteSource.requestReschedule(
+        appointmentId,
+        newDate: newDate,
+        newTime: newTime,
+      );
+
+  @override
+  Future<ApiResult<StylistAppointment?>> verifyMeetupCode(
+    String appointmentId, {
+    required String code,
+  }) =>
+      _remoteSource.verifyMeetupCode(appointmentId, code: code);
+
+  @override
+  Future<ApiResult<StylistAppointment?>> requestCompletion(
+    String appointmentId,
+  ) =>
+      _remoteSource.requestCompletion(appointmentId);
+
+  @override
+  Future<ApiResult<StylistAppointment?>> respondReschedule(
+    String appointmentId, {
+    required bool accept,
+  }) =>
+      _remoteSource.respondReschedule(appointmentId, accept: accept);
 }

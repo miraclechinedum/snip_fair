@@ -2,5 +2,25 @@
     <!-- Development flavor (any build type): its backend is a local Laravel
          server over plain HTTP (DEV_API_BASE_URL). Production and staging
          are HTTPS-only. -->
-    <application android:usesCleartextTraffic="true"/>
+    <application android:usesCleartextTraffic="true">
+        <!-- Development builds share production's Firebase project and Meta
+             app, so they must never send analytics. These switch automatic
+             collection off before any Dart code runs; AnalyticsService also
+             no-ops every event when the environment's trackEvents is false. -->
+        <meta-data
+            android:name="firebase_analytics_collection_enabled"
+            android:value="false" />
+        <meta-data
+            android:name="google_analytics_automatic_screen_reporting_enabled"
+            android:value="false" />
+        <meta-data
+            android:name="google_analytics_adid_collection_enabled"
+            android:value="false" />
+        <meta-data
+            android:name="com.facebook.sdk.AutoLogAppEventsEnabled"
+            android:value="false" />
+        <meta-data
+            android:name="com.facebook.sdk.AdvertiserIDCollectionEnabled"
+            android:value="false" />
+    </application>
 </manifest>

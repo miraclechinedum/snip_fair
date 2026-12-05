@@ -54,6 +54,24 @@ class ProdConfig implements BaseConfig {
   bool get useHttpsScheme => true;
 }
 
+/// `.env` is bundled into every build, where anyone can read it. A Pusher
+/// app secret signs channel subscriptions and must stay on the server
+/// (Laravel signs them at `/api/broadcasting/auth`); the app uses only the
+/// public key and cluster. A build whose `.env` has such an entry (even an
+/// empty placeholder, which invites filling in) refuses to start. The error
+/// names the key, never its value.
+void rejectBundledSecrets(Map<String, String> values) {
+  for (final name in values.keys) {
+    final upper = name.toUpperCase();
+    if (upper.contains('PUSHER') && upper.contains('SECRET')) {
+      throw EnvironmentConfigException(
+        '.env contains $name. The Pusher secret must never be bundled into '
+        'the app; remove it (the app needs only the key and cluster).',
+      );
+    }
+  }
+}
+
 /// The validated configuration for [environment] (`dev`, `staging` or
 /// `prod`) from the bundled `.env` [values]. Never falls back to another
 /// environment's backend:

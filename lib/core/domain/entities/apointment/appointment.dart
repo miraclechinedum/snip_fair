@@ -1,4 +1,6 @@
+import 'package:snip_fair/core/domain/entities/appointment_lifecycle/counterparty_block_state.dart';
 import 'package:json_annotation/json_annotation.dart';
+import 'package:snip_fair/core/domain/entities/appointment_lifecycle/appointment_lifecycle.dart';
 import 'package:snip_fair/core/domain/entities/apointment/proof.dart';
 import 'package:snip_fair/core/domain/entities/apointment/stylist.dart';
 import 'package:snip_fair/core/domain/entities/apointment/customer.dart';
@@ -36,6 +38,9 @@ class StylistAppointment {
     this.portfolio,
     this.proof,
     this.disputes,
+    this.lifecycle,
+    this.counterpartyIdentityVerified,
+    this.counterpartyBlockState,
   });
 
   factory StylistAppointment.fromJson(Map<String, dynamic> json) {
@@ -81,6 +86,23 @@ class StylistAppointment {
   Portfolio? portfolio;
   Proof? proof;
   List<dynamic>? disputes;
+
+  /// Lifecycle v1/v2 state and the actions the stylist may take. Null on
+  /// older backends (then the status-based UI applies).
+  @JsonKey(fromJson: lifecycleFromJson, toJson: lifecycleToJson)
+  AppointmentLifecycle? lifecycle;
+
+  /// Whether the customer's identity is verified (server's word only).
+  @JsonKey(name: 'counterparty_identity_verified', fromJson: parseFlexibleBool)
+  bool? counterpartyIdentityVerified;
+
+  /// none | blocked_by_me | blocked_by_them, relative to the signed-in
+  /// participant (see [blockState]).
+  @JsonKey(name: 'counterparty_block_state')
+  String? counterpartyBlockState;
+
+  CounterpartyBlockState get blockState =>
+      CounterpartyBlockState.parse(counterpartyBlockState);
 
   Map<String, dynamic> toJson() => _$StylistAppointmentToJson(this);
 }

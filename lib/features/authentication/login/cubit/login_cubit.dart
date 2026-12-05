@@ -53,6 +53,7 @@ class LoginCubit extends BaseCubit<LoginState> {
   Future<void> login() async {
     try {
       final deviceInfo = await AppHelper.getDeviceInfo();
+      if (isClosed) return;
 
       await launchApiCall(
         () => _repository.login(
@@ -69,6 +70,7 @@ class LoginCubit extends BaseCubit<LoginState> {
         doOnSuccess: (p0) => emit(state.copyWith(loginResult: ProcessState.success(p0))),
       );
     } catch (e) {
+      if (isClosed) return;
       emit(state.copyWith(loginResult: ProcessState.error(e)));
     }
   }
@@ -81,7 +83,7 @@ class LoginCubit extends BaseCubit<LoginState> {
       await _googleSignIn.initialize();
       _isGoogleSignInInitialized = true;
     } catch (e) {
-      print('Error initializing Google Sign-In: $e');
+      if (kDebugMode) debugPrint('Google Sign-In init failed: $e');
     }
   }
 
@@ -105,6 +107,7 @@ class LoginCubit extends BaseCubit<LoginState> {
       // Get authorization for Firebase scopes if needed
       final authClient = _googleSignIn.authorizationClient;
       final authorization = await authClient.authorizationForScopes(['email', 'profile']);
+      if (isClosed) return;
 
       if (authorization == null) {
         emit(state.copyWith(googleLoginResult: const ProcessState.init(null)));
@@ -117,6 +120,7 @@ class LoginCubit extends BaseCubit<LoginState> {
       );
     } on GoogleSignInException catch (e) {
       // Closing Google's sheet is not an error.
+      if (isClosed) return;
       emit(
         state.copyWith(
           googleLoginResult: e.code == GoogleSignInExceptionCode.canceled
@@ -125,6 +129,7 @@ class LoginCubit extends BaseCubit<LoginState> {
         ),
       );
     } catch (error) {
+      if (isClosed) return;
       emit(state.copyWith(googleLoginResult: ProcessState.error(error)));
     }
   }
@@ -135,6 +140,7 @@ class LoginCubit extends BaseCubit<LoginState> {
   }) async {
     try {
       final deviceInfo = await AppHelper.getDeviceInfo();
+      if (isClosed) return;
 
       await launchApiCall(
         () => _repository.loginWithGoogle(
@@ -149,6 +155,7 @@ class LoginCubit extends BaseCubit<LoginState> {
         doOnSuccess: (p0) => emit(state.copyWith(loginResult: ProcessState.success(p0))),
       );
     } catch (e) {
+      if (isClosed) return;
       emit(state.copyWith(loginResult: ProcessState.error(e)));
     }
   }

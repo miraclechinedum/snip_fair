@@ -100,7 +100,9 @@ extension MagicString on String? {
     }
 
     // On Unix (Linux, macOS) — starts with "/" or relative path (e.g., ./file or ../file)
-    return value.startsWith('/') || value.startsWith('./') || value.startsWith('../');
+    return value.startsWith('/') ||
+        value.startsWith('./') ||
+        value.startsWith('../');
   }
 
   String showLast4Digits() {
@@ -157,7 +159,12 @@ extension StatusCodeMapper on String? {
       case 'approved':
         return Colors.lightGreen;
       case 'confirmed':
+      case 'in_progress':
         return Colors.green;
+      case 'completion_requested':
+        return Colors.teal;
+      case 'reschedule_requested':
+        return Colors.orange;
       case 'completed':
         return AppColors.primaryColor;
       case 'canceled':
@@ -170,30 +177,65 @@ extension StatusCodeMapper on String? {
     }
   }
 
-  String toStatusText() {
+  /// The status label. Lifecycle (SAFETY_ARCHITECTURE.md §2):
+  /// `confirmed` (legacy v1 "started") and `in_progress` both read
+  /// "In progress" — never "completed", which would nudge a customer to hand
+  /// over a completion code early. Unknown statuses get a neutral label.
+  ///
+  /// [isStylist] picks the viewer's wording where it differs
+  /// (`completion_requested`).
+  String toStatusText({bool isStylist = false}) {
     final status = this;
     if (status == null) return '';
-    switch (status.toLowerCase()) {
+    switch (status.trim().toLowerCase()) {
       case 'processing':
         return 'Processing';
       case 'pending':
-        return 'Awaiting stylist approval';
+        return isStylist
+            ? 'Awaiting your approval'
+            : 'Awaiting stylist approval';
       case 'approved':
         return 'Appointment Approved';
+      case 'reschedule_requested':
+        return 'Reschedule requested';
       case 'confirmed':
-        return 'Appointment Started';
+      case 'in_progress':
+        return 'In progress';
+      case 'completion_requested':
+        return isStylist
+            ? 'Waiting for customer'
+            : 'Awaiting your confirmation';
       case 'completed':
         return 'Appointment Completed';
       case 'canceled':
+      case 'cancelled':
         return 'Appointment Canceled';
       case 'escalated':
         return 'Appointment Escalated';
       case 'rescheduled':
         return 'Appointment Rescheduled';
       default:
-        return 'Unknown';
+        return 'Status updated';
     }
   }
+
+  /// [toStatusText] for the customer's view.
+  String toCustomerStatusText() => toStatusText();
+
+  /// [toStatusText] for the stylist's view.
+  String toStylistStatusText() => toStatusText(isStylist: true);
+
+  /// `confirmed` (v1) or `in_progress` (v2): the service is under way.
+  bool get isInProgressStatus {
+    final status = this?.trim().toLowerCase();
+    return status == 'confirmed' || status == 'in_progress';
+  }
+
+  bool get isCompletionRequestedStatus =>
+      this?.trim().toLowerCase() == 'completion_requested';
+
+  bool get isRescheduleRequestedStatus =>
+      this?.trim().toLowerCase() == 'reschedule_requested';
 
   bool get isPendingStatus {
     final status = this;

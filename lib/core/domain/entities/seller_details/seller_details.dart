@@ -1,4 +1,5 @@
 import 'package:json_annotation/json_annotation.dart';
+import 'package:snip_fair/core/domain/entities/appointment_lifecycle/appointment_lifecycle.dart';
 import 'package:snip_fair/core/domain/entities/seller_details/review.dart';
 import 'package:snip_fair/core/domain/entities/seller_details/category.dart';
 import 'package:snip_fair/core/domain/entities/seller_details/availability.dart';
@@ -56,6 +57,7 @@ class SellerDetails {
     this.mediaUrls,
     this.reviews,
     this.workingHours,
+    this.identityVerified,
   });
 
   factory SellerDetails.fromJson(Map<String, dynamic> json) {
@@ -81,6 +83,11 @@ class SellerDetails {
   @JsonKey(name: 'last_login_at')
   DateTime? lastLoginAt;
   String? status;
+
+  /// The backend's `identity_verified`; only `true` earns a verified badge.
+  /// (`status` is the stylist account status, not identity.)
+  @JsonKey(name: 'identity_verified', fromJson: parseFlexibleBool)
+  bool? identityVerified;
   @JsonKey(name: 'created_at')
   DateTime? createdAt;
   @JsonKey(name: 'updated_at')

@@ -13,6 +13,7 @@ import 'package:snip_fair/core/utils/base/base_state.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:snip_fair/core/utils/base/process_state.dart';
 import 'package:snip_fair/core/domain/params/register_params.dart';
+import 'package:snip_fair/features/authentication/verify_email/email_verification_notice.dart';
 import 'package:snip_fair/core/data/models/remote/login_response.dart';
 import 'package:snip_fair/core/data/repositories/authentication_repository.dart';
 import 'package:snip_fair/core/data/models/server_error.dart';
@@ -99,6 +100,7 @@ class SignupCubit extends BaseCubit<SignupState> {
 
   Future<void> signUpAsCustomer() async {
     final deviceInfo = await AppHelper.getDeviceInfo();
+    if (isClosed) return;
     await launchApiCall(
       () => _repository.registerCustomer(
         registerParams(
@@ -112,6 +114,9 @@ class SignupCubit extends BaseCubit<SignupState> {
       showError: false,
       doOnError: _emitSignUpError,
       doOnSuccess: (p0) {
+        // Created, even when the verification email could not be sent:
+        // the verify screen then says so and points at "Resend code".
+        EmailVerificationNotice.recordRegistration(state.email.value, p0);
         emit(state.copyWith(signUpResult: ProcessState.success(p0)));
         unawaited(AnalyticsService.instance.logSignUp(method: 'email'));
       },
@@ -120,6 +125,7 @@ class SignupCubit extends BaseCubit<SignupState> {
 
   Future<void> signUpAsStylist() async {
     final deviceInfo = await AppHelper.getDeviceInfo();
+    if (isClosed) return;
     await launchApiCall(
       () => _repository.registerStylist(
         registerParams(
@@ -133,6 +139,9 @@ class SignupCubit extends BaseCubit<SignupState> {
       showError: false,
       doOnError: _emitSignUpError,
       doOnSuccess: (p0) {
+        // Created, even when the verification email could not be sent:
+        // the verify screen then says so and points at "Resend code".
+        EmailVerificationNotice.recordRegistration(state.email.value, p0);
         emit(state.copyWith(signUpResult: ProcessState.success(p0)));
         unawaited(AnalyticsService.instance.logSignUp(method: 'email'));
       },
@@ -190,7 +199,7 @@ class SignupCubit extends BaseCubit<SignupState> {
       await _googleSignIn.initialize();
       _isGoogleSignInInitialized = true;
     } catch (e) {
-      print('Error initializing Google Sign-In: $e');
+      if (kDebugMode) debugPrint('Google Sign-In init failed: $e');
     }
   }
 
@@ -214,6 +223,7 @@ class SignupCubit extends BaseCubit<SignupState> {
       // Get authorization for Firebase scopes if needed
       final authClient = _googleSignIn.authorizationClient;
       final authorization = await authClient.authorizationForScopes(['email', 'profile']);
+      if (isClosed) return;
 
       if (authorization == null) {
         emit(state.copyWith(googleLoginResult: const ProcessState.init(null)));
@@ -226,6 +236,7 @@ class SignupCubit extends BaseCubit<SignupState> {
       );
     } on GoogleSignInException catch (e) {
       // Closing Google's sheet is not an error.
+      if (isClosed) return;
       emit(
         state.copyWith(
           googleLoginResult: e.code == GoogleSignInExceptionCode.canceled
@@ -234,6 +245,7 @@ class SignupCubit extends BaseCubit<SignupState> {
         ),
       );
     } catch (error) {
+      if (isClosed) return;
       emit(state.copyWith(googleLoginResult: ProcessState.error(error)));
     }
   }
@@ -244,6 +256,7 @@ class SignupCubit extends BaseCubit<SignupState> {
   }) async {
     try {
       final deviceInfo = await AppHelper.getDeviceInfo();
+      if (isClosed) return;
 
       await launchApiCall(
         () => _repository.loginWithGoogle(
@@ -261,6 +274,7 @@ class SignupCubit extends BaseCubit<SignupState> {
         },
       );
     } catch (e) {
+      if (isClosed) return;
       emit(state.copyWith(signUpResult: ProcessState.error(e)));
     }
   }

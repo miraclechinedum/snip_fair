@@ -21,6 +21,7 @@ class SellerAvailabilityScheduleCubit
   Future<void> getAvailabilitySchedule() async {
     emit(state.copyWith(schedules: const ProcessState.loading()));
     final response = await _profileRepository.getAvailability();
+    if (isClosed) return;
     response.when(
       success: (data) {
         emit(

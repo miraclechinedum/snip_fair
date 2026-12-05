@@ -1,3 +1,4 @@
+import 'package:snip_fair/core/errors/domain_error.dart';
 import 'dart:io';
 import 'package:flutter_svg/svg.dart';
 import 'package:flutter/material.dart';
@@ -14,7 +15,6 @@ import 'package:snip_fair/core/presentation/theme/app_colors.dart';
 import 'package:snip_fair/core/presentation/widgets/app_text.dart';
 import 'package:snip_fair/core/presentation/widgets/modal_pill.dart';
 import 'package:snip_fair/core/presentation/theme/app_textstyle.dart';
-import 'package:snip_fair/core/errors/exception/remote_exception.dart';
 import 'package:snip_fair/core/domain/entities/work_list/work_item.dart';
 import 'package:snip_fair/core/presentation/widgets/custom_text_field.dart';
 import 'package:snip_fair/core/presentation/widgets/buttons/custom_button.dart';
@@ -325,8 +325,7 @@ class SellerWorkFormWidget extends StatelessWidget {
                     context,
                     OnFailDialogContent(
                       subtext:
-                          (state.addWorkState.error! as RemoteException).errorResponse?.message ??
-                              '',
+                          DomainError.from(state.addWorkState.error, fallback: DomainError.genericMessage).message,
                       onDoneCallback: (_) {},
                     ),
                   );

@@ -18,6 +18,7 @@ import 'package:snip_fair/core/data/models/remote/platform_settings.dart';
 import 'package:snip_fair/core/presentation/widgets/payment_webview_widget.dart';
 import 'package:snip_fair/core/domain/entities/checkout_payment/checkout_payment_data.dart';
 import 'package:snip_fair/core/domain/entities/stylist_profile_details/profile_completeness.dart';
+import 'package:snip_fair/core/domain/entities/stylist_account/stylist_account_status.dart';
 // ignore_for_file: only_throw_errors, join_return_with_assignment
 
 class AppHelper {
@@ -253,44 +254,52 @@ class AppHelper {
     }
   }
 
+  /// Fallback completion percentage from the legacy `profile_completeness`
+  /// checklist, used only when the backend sent no `stylist_account` block.
+  ///
+  /// Counts the nine profile steps only: admin approval (`status_approved`)
+  /// is a separate requirement, not part of profile completion, and is
+  /// reported on its own. Rounded down like the backend, so 100 means every
+  /// step is done.
   static int profilePercentCompletion(ProfileCompleteness profileCompleteness) {
-    var percent = 0;
-    if (profileCompleteness.paymentMethod ?? false) {
-      percent += 10;
-    }
+    final steps = <bool?>[
+      profileCompleteness.userBio,
+      profileCompleteness.address,
+      profileCompleteness.locationService,
+      profileCompleteness.userAvatar,
+      profileCompleteness.userBanner,
+      profileCompleteness.socialLinks,
+      profileCompleteness.works,
+      profileCompleteness.portfolio,
+      profileCompleteness.paymentMethod,
+    ];
+    final done = steps.where((step) => step ?? false).length;
+    return done * 100 ~/ steps.length;
+  }
 
-    if (profileCompleteness.locationService != null) {
-      percent += 10;
-    }
-    if (profileCompleteness.address ?? false) {
-      percent += 10;
-    }
-    // if (profileCompleteness.subscriptionStatus ?? false) {
-    //   percent += 10;
-    // }
-    if (profileCompleteness.socialLinks ?? false) {
-      percent += 10;
-    }
-    if (profileCompleteness.works ?? false) {
-      percent += 10;
-    }
-    if (profileCompleteness.userAvatar ?? false) {
-      percent += 10;
-    }
-    if (profileCompleteness.userBio ?? false) {
-      percent += 10;
-    }
-    if (profileCompleteness.portfolio ?? false) {
-      percent += 10;
-    }
-    if (profileCompleteness.userBanner ?? false) {
-      percent += 10;
-    }
+  /// Profile completion shown everywhere (dashboard, profile and menu): the
+  /// backend's `stylist_account` figure, else the legacy fallback.
+  static int stylistCompletionPercent(
+    ProfileCompleteness? profileCompleteness,
+    StylistAccountStatus? account,
+  ) {
+    final fromBackend = account?.percentComplete;
+    if (fromBackend != null) return fromBackend;
+    if (profileCompleteness == null) return 0;
+    return profilePercentCompletion(profileCompleteness);
+  }
 
-    if (profileCompleteness.statusApproved ?? false) {
-      percent += 10;
+  /// Whether every required verification step is complete — per the backend
+  /// when it sent `stylist_account`. Says nothing about admin approval.
+  static bool isStylistVerificationComplete(
+    ProfileCompleteness? profileCompleteness,
+    StylistAccountStatus? account,
+  ) {
+    if (account != null && account.requirements.isNotEmpty) {
+      return account.isVerificationComplete;
     }
-    return percent;
+    if (profileCompleteness == null) return false;
+    return profilePercentCompletion(profileCompleteness) == 100;
   }
 
   static bool isStylistProfileComplete(

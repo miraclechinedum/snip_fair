@@ -29,6 +29,7 @@ class CustomerPrefsSettingsCubit extends Cubit<CustomerPrefsSettingsState> {
     final result = await _profileRepository.updateCustomerPreferences(
       state.preferences!,
     );
+    if (isClosed) return;
 
     result.when(
       success: (_) {

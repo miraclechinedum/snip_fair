@@ -1,3 +1,5 @@
+import 'package:snip_fair/core/domain/entities/face_verification/face_verification.dart';
+import 'package:snip_fair/core/domain/entities/identity_verification/identity_verification.dart';
 import 'package:injectable/injectable.dart';
 import 'package:snip_fair/core/domain/entities/geo_place.dart';
 import 'package:snip_fair/core/network/api_result.dart';
@@ -39,7 +41,10 @@ import 'package:snip_fair/core/domain/entities/customer_wallet_transaction_list/
 
 abstract class ProfileRepository {
   Future<ApiResult<User>> getUser();
-  Future<ApiResult<SimpleResponse>> logout();
+  /// Ends the session on the server. [accessToken] is the departing
+  /// session's token, sent explicitly because local state is cleared first
+  /// (see `AppCubit.onLogout`); without it the stored token is used.
+  Future<ApiResult<SimpleResponse>> logout({String? accessToken});
   Future<ApiResult<SimpleResponse>> updatePassword({
     required String currentPassword,
     required String newPassword,
@@ -216,7 +221,11 @@ abstract class ProfileRepository {
 
   Future<ApiResult<int>> getConversationsUnreadCount();
 
-  Future<ApiResult<ChatMessageList>> getChatMessages(String conversationId);
+  /// [afterId]: only messages newer than that server message id.
+  Future<ApiResult<ChatMessageList>> getChatMessages(
+    String conversationId, {
+    int? afterId,
+  });
 
   Future<ApiResult<SimpleResponse>> sendMessage({
     required String conversationId,
@@ -248,6 +257,47 @@ abstract class ProfileRepository {
 
   Future<ApiResult<SimpleResponse>> requestAccountClosure();
 
+  /// `GET /user/identity-verification`.
+  Future<ApiResult<IdentityVerificationStatus>> getIdentityVerification();
+
+  /// `POST /user/identity-verification/sessions` with
+  /// `{consent: true, consent_version}`. 503
+  /// `IDENTITY_PROVIDER_UNAVAILABLE` while no provider is configured.
+  Future<ApiResult<IdentityVerificationSession>> startIdentityVerification({
+    required String consentVersion,
+  });
+
+  /// `GET /user/face-verification` (liveness only; optional).
+  Future<ApiResult<FaceVerificationStatus>> getFaceVerification();
+
+  /// `POST /user/face-verification/sessions` with
+  /// `{consent: true, consent_version}`: one short-lived provider token.
+  /// 503 `FACE_VERIFICATION_UNAVAILABLE` while the feature is off.
+  Future<ApiResult<FaceVerificationSession>> startFaceVerification({
+    required String consentVersion,
+  });
+
+  /// `POST /user/face-verification/sessions/{reference}/complete`: the
+  /// backend validates the check with the provider. [signedResult] is the
+  /// provider SDK's signed result (Veris), passed through untouched: only the
+  /// backend's server-side verification can turn it into "verified".
+  Future<ApiResult<FaceVerificationResult>> completeFaceVerification({
+    required String reference,
+    String? signedResult,
+  });
+
+  /// `POST /user/face-verification/sessions/{reference}/cancel`: closes an
+  /// unfinished session. [reason]: `user_cancelled` (default) or
+  /// `liveness_not_passed` (the SDK's on-device checks failed); a reason can
+  /// only ever fail the check.
+  Future<ApiResult<FaceVerificationResult>> cancelFaceVerification({
+    required String reference,
+    String? reason,
+  });
+
+  /// `DELETE /user/face-verification`: withdraws consent.
+  Future<ApiResult<FaceVerificationStatus>> withdrawFaceVerification();
+
   Future<ApiResult<NotificationsList>> getNotifications({
     String? page,
     int? perPage,
@@ -256,6 +306,12 @@ abstract class ProfileRepository {
   Future<ApiResult<SimpleResponse>> markNotificationAsRead(
     String notificationId,
   );
+
+  /// `GET /user/notifications/unread-count`: the authoritative bell count.
+  Future<ApiResult<int>> getUnreadNotificationsCount();
+
+  /// `POST /user/notifications/read-all`.
+  Future<ApiResult<SimpleResponse>> markAllNotificationsAsRead();
 
   Future<ApiResult<SimpleResponse>> updateCustomerBillingInfo({
     required String name,
@@ -322,11 +378,9 @@ class ProfileRepoImpl implements ProfileRepository {
   }
 
   @override
-  Future<ApiResult<SimpleResponse>> logout() async {
-    final result = await _remoteSource.logout();
-    await _localKeyStorage.clearData();
-    return result;
-  }
+  Future<ApiResult<SimpleResponse>> logout({String? accessToken}) =>
+      // Local data is cleared by AppCubit.onLogout before this is sent.
+      _remoteSource.logout(accessToken: accessToken);
 
   @override
   Future<ApiResult<SimpleResponse>> updatePassword({
@@ -644,8 +698,11 @@ class ProfileRepoImpl implements ProfileRepository {
       _remoteSource.getConversationsUnreadCount();
 
   @override
-  Future<ApiResult<ChatMessageList>> getChatMessages(String conversationId) =>
-      _remoteSource.getChatMessages(conversationId);
+  Future<ApiResult<ChatMessageList>> getChatMessages(
+    String conversationId, {
+    int? afterId,
+  }) =>
+      _remoteSource.getChatMessages(conversationId, afterId: afterId);
 
   @override
   Future<ApiResult<SimpleResponse>> markMessageAsRead({
@@ -721,6 +778,50 @@ class ProfileRepoImpl implements ProfileRepository {
       _remoteSource.requestAccountClosure();
 
   @override
+  Future<ApiResult<IdentityVerificationStatus>> getIdentityVerification() =>
+      _remoteSource.getIdentityVerification();
+
+  @override
+  Future<ApiResult<IdentityVerificationSession>> startIdentityVerification({
+    required String consentVersion,
+  }) =>
+      _remoteSource.startIdentityVerification(consentVersion: consentVersion);
+
+  @override
+  Future<ApiResult<FaceVerificationStatus>> getFaceVerification() =>
+      _remoteSource.getFaceVerification();
+
+  @override
+  Future<ApiResult<FaceVerificationSession>> startFaceVerification({
+    required String consentVersion,
+  }) =>
+      _remoteSource.startFaceVerification(consentVersion: consentVersion);
+
+  @override
+  Future<ApiResult<FaceVerificationResult>> completeFaceVerification({
+    required String reference,
+    String? signedResult,
+  }) =>
+      _remoteSource.completeFaceVerification(
+        reference: reference,
+        signedResult: signedResult,
+      );
+
+  @override
+  Future<ApiResult<FaceVerificationResult>> cancelFaceVerification({
+    required String reference,
+    String? reason,
+  }) =>
+      _remoteSource.cancelFaceVerification(
+        reference: reference,
+        reason: reason,
+      );
+
+  @override
+  Future<ApiResult<FaceVerificationStatus>> withdrawFaceVerification() =>
+      _remoteSource.withdrawFaceVerification();
+
+  @override
   Future<ApiResult<NotificationsList>> getNotifications({
     String? page,
     int? perPage,
@@ -735,6 +836,14 @@ class ProfileRepoImpl implements ProfileRepository {
     String notificationId,
   ) =>
       _remoteSource.markNotificationAsRead(notificationId);
+
+  @override
+  Future<ApiResult<int>> getUnreadNotificationsCount() =>
+      _remoteSource.getUnreadNotificationsCount();
+
+  @override
+  Future<ApiResult<SimpleResponse>> markAllNotificationsAsRead() =>
+      _remoteSource.markAllNotificationsAsRead();
 
   @override
   Future<ApiResult<SimpleResponse>> updateCustomerBillingInfo({

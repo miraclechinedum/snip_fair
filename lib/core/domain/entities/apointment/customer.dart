@@ -1,4 +1,5 @@
 import 'package:json_annotation/json_annotation.dart';
+import 'package:snip_fair/core/domain/entities/appointment_lifecycle/appointment_lifecycle.dart';
 import 'package:snip_fair/core/domain/entities/apointment/location_service.dart';
 
 
@@ -34,6 +35,7 @@ class Customer {
     this.plan,
     this.locationService,
     this.stylistProfile,
+    this.identityVerified,
   });
 
   factory Customer.fromJson(Map<String, dynamic> json) {
@@ -78,6 +80,11 @@ class Customer {
   LocationService? locationService;
   @JsonKey(name: 'stylist_profile')
   dynamic stylistProfile;
+
+  /// `identity_verified` from `CounterpartyUserResource`; only `true` earns
+  /// a verified badge.
+  @JsonKey(name: 'identity_verified', fromJson: parseFlexibleBool)
+  bool? identityVerified;
 
   Map<String, dynamic> toJson() => _$CustomerToJson(this);
 }

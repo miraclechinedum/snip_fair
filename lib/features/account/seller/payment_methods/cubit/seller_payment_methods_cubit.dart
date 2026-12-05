@@ -22,6 +22,7 @@ class SellerPaymentMethodsCubit extends Cubit<SellerPaymentMethodsState> {
   Future<void> getPaymentMethods() async {
     emit(state.copyWith(paymentMethods: const ProcessState.loading()));
     final response = await _profileRepository.getPaymentMethods();
+    if (isClosed) return;
     response.when(
       success: (data) {
         emit(state.copyWith(paymentMethods: ProcessState.success(data)));
@@ -35,6 +36,7 @@ class SellerPaymentMethodsCubit extends Cubit<SellerPaymentMethodsState> {
   Future<void> getBanks() async {
     emit(state.copyWith(banks: const ProcessState.loading()));
     final response = await _profileRepository.getBanks();
+    if (isClosed) return;
     response.when(
       success: (data) {
         emit(state.copyWith(banks: ProcessState.success(data)));
@@ -172,6 +174,7 @@ class SellerPaymentMethodsCubit extends Cubit<SellerPaymentMethodsState> {
         bankName: state.selectedBank!.name!,
         routingNumber: state.selectedBank!.branchCode!,
       );
+      if (isClosed) return;
       response.when(
         success: (data) {
           resetForm();
@@ -195,6 +198,7 @@ class SellerPaymentMethodsCubit extends Cubit<SellerPaymentMethodsState> {
         bankName: state.selectedBank!.name!,
         routingNumber: state.selectedBank!.branchCode!,
       );
+      if (isClosed) return;
       response.when(
         success: (data) {
           resetForm();

@@ -8,6 +8,7 @@ import 'package:snip_fair/core/network/http_service.dart';
 import 'package:snip_fair/core/network/redacting_log_interceptor.dart';
 import 'package:snip_fair/core/utils/environment/base_config.dart';
 import 'package:snip_fair/core/utils/environment/environment.dart';
+import 'package:snip_fair/core/utils/preferences/access_token_store.dart';
 import 'package:snip_fair/core/utils/preferences/app_preferences.dart';
 import 'package:snip_fair/core/utils/preferences/config/shared_pref_key.dart';
 
@@ -134,6 +135,21 @@ void main() {
       expect(text, contains('"name":"Jane"'));
     });
 
+    test('a Pusher channel-auth answer (app key + signature) is redacted',
+        () async {
+      await dio(body: '{"auth":"public-app-key:hmacSignatureValue"}')
+          .post<dynamic>(
+        '/broadcasting/auth',
+        data: {'socket_id': '123.456', 'channel_name': 'private-user.7'},
+      );
+
+      final text = allLogs();
+      expect(text, contains('"auth":"[REDACTED]"'));
+      expect(text, isNot(contains('public-app-key')));
+      expect(text, isNot(contains('hmacSignatureValue')));
+      expect(text, contains('private-user.7'));
+    });
+
     test('error responses are redacted too', () async {
       await expectLater(
         dio(
@@ -169,7 +185,13 @@ void main() {
       );
       getIt
         ..allowReassignment = true
-        ..registerSingleton<LocalKeyStorage>(LocalKeyStorage(prefs));
+        ..registerSingleton<LocalKeyStorage>(
+        LocalKeyStorage(
+          prefs,
+          // The token lives in secure storage now, not in prefs.
+          tokenStore: AccessTokenStore.inMemory(_token),
+        ),
+      );
     });
 
     tearDown(() async {

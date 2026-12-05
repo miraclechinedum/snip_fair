@@ -6,6 +6,7 @@ import 'package:auto_route/auto_route.dart';
 import 'package:snip_fair/gen/assets.gen.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:snip_fair/core/di/injector.dart';
+import 'package:snip_fair/core/errors/domain_error.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:snip_fair/core/presentation/theme/theme.dart';
 import 'package:snip_fair/core/presentation/theme/app_colors.dart';
@@ -27,14 +28,8 @@ class ExploreMainScreen extends StatelessWidget implements AutoRouteWrapper {
     return Scaffold(
       backgroundColor: Colors.white10,
       body: RefreshIndicator(
-        onRefresh: () async {
-          context.read<ExploreCubit>()
-            ..getTrendingServices()
-            ..getTopRatedSellers()
-            ..getMostPopularSellers()
-            ..getCheapSellers()
-            ..getNearbySellers();
-        },
+        // Awaited, so the refresh indicator stays until every request ends.
+        onRefresh: () => context.read<ExploreCubit>().loadAll(),
         child: SingleChildScrollView(
           child: Column(
             children: [
@@ -50,7 +45,8 @@ class ExploreMainScreen extends StatelessWidget implements AutoRouteWrapper {
                     color: AppColors.grey1,
                   ),
                   margin: const EdgeInsets.symmetric(horizontal: 16),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   child: Row(
                     children: [
                       const Icon(Iconsax.search_normal),
@@ -61,6 +57,8 @@ class ExploreMainScreen extends StatelessWidget implements AutoRouteWrapper {
                 ),
               ),
               24.verticalSpace,
+              // Loading / error / empty explanation: never a blank page.
+              const _ExplorePageStatusView(),
               //Most popular
               BlocBuilder<ExploreCubit, ExploreState>(
                 buildWhen: (previous, current) =>
@@ -76,7 +74,8 @@ class ExploreMainScreen extends StatelessWidget implements AutoRouteWrapper {
               20.verticalSpace,
               //Top rated
               BlocBuilder<ExploreCubit, ExploreState>(
-                buildWhen: (previous, current) => previous.topRated != current.topRated,
+                buildWhen: (previous, current) =>
+                    previous.topRated != current.topRated,
                 builder: (context, state) {
                   return buildHorizontalStylists(
                     label: 'Top rated',
@@ -87,7 +86,8 @@ class ExploreMainScreen extends StatelessWidget implements AutoRouteWrapper {
               ),
               12.verticalSpace,
               BlocBuilder<ExploreCubit, ExploreState>(
-                buildWhen: (previous, current) => previous.nearByStylists != current.nearByStylists,
+                buildWhen: (previous, current) =>
+                    previous.nearByStylists != current.nearByStylists,
                 builder: (context, state) {
                   return buildVerticalStylists(
                     label: 'NearBy',
@@ -98,7 +98,8 @@ class ExploreMainScreen extends StatelessWidget implements AutoRouteWrapper {
               ),
               12.verticalSpace,
               BlocBuilder<ExploreCubit, ExploreState>(
-                buildWhen: (previous, current) => previous.mostPopular != current.mostPopular,
+                buildWhen: (previous, current) =>
+                    previous.mostPopular != current.mostPopular,
                 builder: (context, state) {
                   return buildHorizontalStylists(
                     label: 'Most popular',
@@ -210,7 +211,8 @@ class ExploreMainScreen extends StatelessWidget implements AutoRouteWrapper {
                             Container(
                               width: double.infinity,
                               height: 150.h,
-                              color: Colors.white, // This will be the "shimmered" area
+                              color: Colors
+                                  .white, // This will be the "shimmered" area
                             ),
                             Positioned(
                               right: 12,
@@ -227,7 +229,8 @@ class ExploreMainScreen extends StatelessWidget implements AutoRouteWrapper {
                                 child: Container(
                                   width: 150.w,
                                   height: 12.h,
-                                  color: Colors.white, // This will be the "shimmered" area
+                                  color: Colors
+                                      .white, // This will be the "shimmered" area
                                 ),
                               ),
                             ),
@@ -240,7 +243,8 @@ class ExploreMainScreen extends StatelessWidget implements AutoRouteWrapper {
                             Container(
                               width: 50.w,
                               height: 15.h,
-                              color: Colors.white, // This will be the "shimmered" area
+                              color: Colors
+                                  .white, // This will be the "shimmered" area
                             ),
                             const Spacer(),
                             Container(
@@ -284,10 +288,16 @@ class ExploreMainScreen extends StatelessWidget implements AutoRouteWrapper {
                 ),
                 8.horizontalSpace,
               ],
-              AppText(
-                text: label,
-                fontWeight: FontWeight.bold,
-                fontSize: 18,
+              // Shrinks (with an ellipsis) instead of overflowing on narrow
+              // screens or with large accessibility text.
+              Flexible(
+                child: AppText(
+                  text: label,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 18,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
               12.horizontalSpace,
               if (label == 'Top rated')
@@ -383,7 +393,8 @@ class ExploreMainScreen extends StatelessWidget implements AutoRouteWrapper {
                             Container(
                               width: double.infinity,
                               height: 150.h,
-                              color: Colors.white, // This will be the "shimmered" area
+                              color: Colors
+                                  .white, // This will be the "shimmered" area
                             ),
                             Positioned(
                               right: 12,
@@ -400,7 +411,8 @@ class ExploreMainScreen extends StatelessWidget implements AutoRouteWrapper {
                                 child: Container(
                                   width: 150.w,
                                   height: 12,
-                                  color: Colors.white, // This will be the "shimmered" area
+                                  color: Colors
+                                      .white, // This will be the "shimmered" area
                                 ),
                               ),
                             ),
@@ -413,7 +425,8 @@ class ExploreMainScreen extends StatelessWidget implements AutoRouteWrapper {
                             Container(
                               width: 50.w,
                               height: 15.h,
-                              color: Colors.white, // This will be the "shimmered" area
+                              color: Colors
+                                  .white, // This will be the "shimmered" area
                             ),
                             const Spacer(),
                             Container(
@@ -467,7 +480,9 @@ class ExploreMainScreen extends StatelessWidget implements AutoRouteWrapper {
               return PopularStyleCard(
                 portfolio: portfolio,
                 onLikePressed: () {
-                  return context.read<ExploreCubit>().likePortfolio(portfolio.id!.toString());
+                  return context
+                      .read<ExploreCubit>()
+                      .likePortfolio(portfolio.id!.toString());
                 },
               );
             },
@@ -482,13 +497,109 @@ class ExploreMainScreen extends StatelessWidget implements AutoRouteWrapper {
   @override
   Widget wrappedRoute(BuildContext context) {
     return BlocProvider(
-      create: (context) => getIt<ExploreCubit>()
-        ..getTrendingServices()
-        ..getTopRatedSellers()
-        ..getMostPopularSellers()
-        ..getCheapSellers()
-        ..getNearbySellers(),
+      create: (context) => getIt<ExploreCubit>()..loadAll(),
       child: this,
+    );
+  }
+}
+
+/// Explains the page when it has nothing (or not everything) to show:
+/// loading, a failed load (with the reason and a retry), or genuinely no
+/// stylists. Results themselves are rendered by the sections.
+class _ExplorePageStatusView extends StatelessWidget {
+  const _ExplorePageStatusView();
+
+  @override
+  Widget build(BuildContext context) {
+    return BlocBuilder<ExploreCubit, ExploreState>(
+      builder: (context, state) {
+        switch (state.pageStatus) {
+          case ExplorePageStatus.content:
+            return const SizedBox.shrink();
+          case ExplorePageStatus.loading:
+            return Padding(
+              key: const Key('explore_loading'),
+              padding: const EdgeInsets.symmetric(vertical: 48),
+              child: Column(
+                children: [
+                  const CircularProgressIndicator(
+                    color: AppColors.primaryColor,
+                  ),
+                  12.verticalSpace,
+                  const AppText(text: 'Finding stylists…'),
+                ],
+              ),
+            );
+          case ExplorePageStatus.partialError:
+            return Padding(
+              key: const Key('explore_partial_error'),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: AppText(
+                text: 'Some sections could not be loaded. '
+                    'Pull down to refresh.',
+                fontSize: 12,
+                color: AppColors.grey3,
+                letterSpacing: 0,
+              ),
+            );
+          case ExplorePageStatus.error:
+            return _message(
+              key: const Key('explore_error'),
+              icon: Iconsax.warning_2,
+              title: "We couldn't load stylists",
+              body: DomainError.from(
+                state.firstError,
+                fallback: 'Check your connection and try again.',
+              ).message,
+              action: TextButton(
+                key: const Key('explore_retry'),
+                onPressed: () => context.read<ExploreCubit>().loadAll(),
+                child: const Text('Try again'),
+              ),
+            );
+          case ExplorePageStatus.empty:
+            return _message(
+              key: const Key('explore_empty'),
+              icon: Iconsax.search_status,
+              title: 'No stylists available right now',
+              body: 'Approved stylists appear here when they are taking '
+                  'bookings. Pull down to refresh.',
+            );
+        }
+      },
+    );
+  }
+
+  Widget _message({
+    required Key key,
+    required IconData icon,
+    required String title,
+    required String body,
+    Widget? action,
+  }) {
+    return Padding(
+      key: key,
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
+      child: Column(
+        children: [
+          Icon(icon, size: 40, color: AppColors.grey3),
+          12.verticalSpace,
+          AppText(
+            text: title,
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+            textAlign: TextAlign.center,
+          ),
+          6.verticalSpace,
+          AppText(
+            text: body,
+            textAlign: TextAlign.center,
+            color: AppColors.grey3,
+            letterSpacing: 0,
+          ),
+          if (action != null) ...[8.verticalSpace, action],
+        ],
+      ),
     );
   }
 }

@@ -17,6 +17,12 @@ class ForgotPasswordCubit extends BaseCubit<ForgotPasswordState> {
 
   final AuthenticationRepository _repository;
 
+  /// Shown after every accepted request (`POST /forgot-password` answers 204
+  /// whether or not the address has an account).
+  static const sentMessage =
+      "If an account exists for that email, we've sent instructions to "
+      'reset your password.';
+
   void onEmailChanged(String value) {
     emit(state.copyWith(email: EmailInput.dirty(value)));
   }

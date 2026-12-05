@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:dio/dio.dart';
+import 'package:snip_fair/core/errors/domain_error.dart';
 
 /// Callback invoked when auth token is expired (HTTP 401).
 /// Optionally receives the failed request's [RequestOptions].
@@ -15,7 +16,11 @@ class ErrorInterceptor extends Interceptor {
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
     final statusCode = err.response?.statusCode;
-    if (statusCode == 401 && onAuthTokenExpired != null) {
+    // A suspended account (401 at token level) is signed out with its own
+    // message by GlobalDomainErrors, not treated as an expired session.
+    if (statusCode == 401 &&
+        onAuthTokenExpired != null &&
+        !isAccountSuspendedResponse(err.response)) {
       // Call the callback but don't block the error propagation.
       try {
         final result = onAuthTokenExpired!(err.requestOptions);

@@ -25,13 +25,20 @@ class Environment {
   /// Set by [initConfig] before the app starts; tests may assign it.
   late BaseConfig config;
 
+  /// The environment [initConfig] loaded ([dev], [staging] or [prod]); null
+  /// until then. Selects that environment's own realtime (Pusher) app.
+  String? name;
+
   /// Loads and validates [environment]'s configuration. Must complete
   /// before anything creates an API client (see `bootstrap`). Throws
   /// [EnvironmentConfigException] rather than fall back to another backend.
   Future<void> initConfig(String environment, {String? flavor = appFlavor}) async {
     checkFlavor(environment, flavor: flavor);
+    name = null;
     await dotenv.load();
+    rejectBundledSecrets(dotenv.env);
     config = resolveConfig(environment, dotenv.env);
+    name = environment;
   }
 
   /// A build's entry point must match its native flavor: a production app

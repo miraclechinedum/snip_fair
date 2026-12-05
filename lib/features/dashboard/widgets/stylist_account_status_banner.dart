@@ -1,3 +1,4 @@
+import 'package:snip_fair/core/errors/domain_error.dart';
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -10,7 +11,6 @@ import 'package:snip_fair/core/presentation/theme/app_textstyle.dart';
 import 'package:snip_fair/core/presentation/widgets/buttons/custom_button.dart';
 import 'package:snip_fair/core/routing/routes.gr.dart';
 import 'package:snip_fair/core/utils/app_helper.dart';
-import 'package:snip_fair/core/errors/exception/remote_exception.dart';
 import 'package:snip_fair/features/account/seller/profile_management/cubit/seller_profile_mgt_cubit.dart';
 
 const _supportEmail = 'support@snipfair.com';
@@ -201,10 +201,11 @@ class _StatusCard extends StatelessWidget {
             final error = submit.error;
             AppHelper.showSnackBar(
               context,
-              message: error is RemoteException &&
-                      (error.errorResponse?.message.isNotEmpty ?? false)
-                  ? error.errorResponse!.message
-                  : 'Your profile could not be submitted. Please try again.',
+              message: DomainError.from(
+                error,
+                fallback:
+                    'Your profile could not be submitted. Please try again.',
+              ).message,
             );
           } else if (submit.hasSuccess && submit.data == false) {
             // Submitted, but the backend did not move it to pending.

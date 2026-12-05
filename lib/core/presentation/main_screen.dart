@@ -4,9 +4,11 @@ import 'package:flutter_svg/svg.dart';
 import 'package:iconsax/iconsax.dart';
 import 'package:flutter/material.dart';
 import 'package:auto_route/auto_route.dart';
+import 'package:snip_fair/core/services/session_status_holder.dart';
 import 'package:snip_fair/gen/assets.gen.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluttertoast/fluttertoast.dart';
+import 'package:snip_fair/core/data/repositories/appointment_repository.dart';
 import 'package:snip_fair/core/di/injector.dart';
 import 'package:snip_fair/core/routing/routes.dart';
 import 'package:snip_fair/core/utils/app_helper.dart';
@@ -18,16 +20,22 @@ import 'package:snip_fair/core/presentation/cubit/app_cubit.dart';
 import 'package:snip_fair/core/presentation/theme/app_colors.dart';
 import 'package:snip_fair/core/presentation/widgets/app_text.dart';
 import 'package:snip_fair/core/services/notification_service.dart';
-import 'package:snip_fair/core/utils/environment/environment.dart';
+import 'package:snip_fair/core/services/app_refresh_bus.dart';
+import 'package:snip_fair/core/services/app_refresh_coordinator.dart';
+import 'package:snip_fair/core/services/push_contract.dart';
+import 'package:snip_fair/core/domain/entities/chat_conversations_list/chat_conversation.dart';
+import 'package:snip_fair/features/appointments/customer_appointments/cubit/customer_appointments_cubit.dart';
+import 'package:snip_fair/features/appointments/stylist_appointments/cubit/seller_appoint_mgt_cubit.dart';
 import 'package:snip_fair/core/presentation/theme/app_textstyle.dart';
-import 'package:snip_fair/core/utils/preferences/app_preferences.dart';
 import 'package:snip_fair/core/presentation/widgets/buttons/buttons.dart';
 import 'package:snip_fair/core/presentation/widgets/support_webview_widget.dart';
 import 'package:snip_fair/features/conversations/cubit/conversations_cubit.dart';
+import 'package:snip_fair/features/appointments/update_create_appointment/data/booking_attempt_reconciler.dart';
 import 'package:snip_fair/features/appointments/update_create_appointment/data/card_tip_recovery.dart';
 import 'package:snip_fair/features/appointments/update_create_appointment/widgets/tip_payment.dart';
 import 'package:snip_fair/features/account/seller/profile_management/cubit/seller_profile_mgt_cubit.dart';
 import 'package:snip_fair/features/notifications/cubit/notifications_cubit.dart';
+import 'package:snip_fair/features/safety/views/safety_reports_screen.dart';
 
 @RoutePage()
 class MainScreen extends StatefulWidget {
@@ -42,15 +50,31 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   final notificationService = NotificationService.instance;
   StreamSubscription<Map<String, dynamic>>? _chatNotifSub;
   StreamSubscription<CardTipCheck>? _tipRecoverySub;
+  StreamSubscription<void>? _sessionExpirySub;
+
+  /// The app-wide cubit, captured so `dispose` never reads the context (and
+  /// never builds a throwaway instance with `getIt`).
+  late final ConversationsCubit _conversationsCubit;
 
   @override
   void initState() {
     super.initState();
+    _conversationsCubit = context.read<ConversationsCubit>();
     WidgetsBinding.instance.addObserver(this);
     _checkLocationPermission();
-    _setupNotificationNavigation();
+    // After the first frame, so a replayed cold-start tap navigates on top
+    // of a built MainScreen.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      NotificationService.instance.setTapHandler(_handleNotificationTap);
+    });
     _setupInAppChatToast();
+    _requestPushPermissionWhenSignedIn();
     _maybeRequestTrackingConsentPostOnboarding();
+    // A 401 anywhere: the same full sign-out as the Log out button.
+    _sessionExpirySub = registeredSessionStatus?.expired.listen((_) {
+      if (mounted) unawaited(context.read<AppCubit>().onLogout());
+    });
     // Start polling the conversations list so the unread badge on the message
     // icon updates in real time without needing a push. Works on simulator.
     // Pauses/resumes on lifecycle transitions in didChangeAppLifecycleState.
@@ -94,8 +118,32 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     // start-up / resume. Never starts a checkout.
     if (appState.isCustomer) {
       unawaited(getIt<CardTipRecovery>().restore(ownerId: userId.toString()));
+      // A booking sent before the app was closed may have been made without
+      // the app seeing the answer: refresh the list so it shows.
+      unawaited(_refreshIfBookingUnresolved(userId.toString()));
     }
   }
+
+  /// Reconciles the customer's unresolved bookings with the server (never
+  /// books): a confirmed one is resolved and the lists refreshed so it
+  /// shows. Stops without resolving anything if they sign out meanwhile.
+  Future<void> _refreshIfBookingUnresolved(String userId) async {
+    final session = registeredSessionStatus?.sessionEpoch;
+    final summary = await _bookingReconciler.reconcile(
+      userId,
+      stillCurrent: () =>
+          registeredSessionStatus?.userId == userId &&
+          registeredSessionStatus?.sessionEpoch == session,
+    );
+    if (summary.unresolved == 0) return;
+    publishRefresh([
+      const RefreshTopic.appointments(),
+      if (summary.booked > 0) const RefreshTopic.wallet(),
+    ]);
+  }
+
+  static final _bookingReconciler =
+      BookingAttemptReconciler(getIt<AppointmentRepository>());
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState lifecycleState) {
@@ -106,12 +154,16 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     if (!authed) return;
 
     if (lifecycleState == AppLifecycleState.resumed) {
-      // Bell badge: one-shot refetch on resume (unchanged).
-      context.read<NotificationsCubit>().fetchNotifications(isInitial: true);
+      // Appointments, notifications (bell badge) and wallet/earnings — at
+      // most once per 30 s however often the app is backgrounded.
+      getIt<AppRefreshCoordinator>().onResume();
       // Chat badge: resume polling. startPollingConversations does an
       // immediate silent fetch, so the badge refreshes right away and then
-      // continues ticking every 4s while foregrounded.
-      context.read<ConversationsCubit>().startPollingConversations();
+      // continues ticking every 15 s while foregrounded. An open chat
+      // restarts its own message poll.
+      context.read<ConversationsCubit>()
+        ..startPollingConversations()
+        ..resumeMessagePolling();
       // A card payment left pending/unknown (e.g. the app was backgrounded
       // during checkout) is checked again — never charged again.
       _resumePaymentAttempts();
@@ -128,9 +180,32 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
       // while backgrounded, the OS still wakes the app for its handler.
       context.read<ConversationsCubit>()
         ..stopPollingConversations()
+        ..pauseMessagePolling()
         ..pausePaymentStatusPolling();
     }
   }
+
+  /// The push permission prompt (iOS; Android 13+): asked here, once a
+  /// signed-in user reaches the main screen — never at start-up or for
+  /// guests. Once granted, the FCM token is registered for this user.
+  void _requestPushPermissionWhenSignedIn() {
+    final done = Completer<void>();
+    _pushPermissionAsked = done.future;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        if (!mounted) return;
+        final appCubit = context.read<AppCubit>();
+        if (appCubit.state.status != AuthStatus.authenticated) return;
+        await appCubit.enablePushNotifications();
+      } finally {
+        done.complete();
+      }
+    });
+  }
+
+  /// Completes once the push permission prompt is answered (or skipped),
+  /// so the ATT prompt never collides with it.
+  Future<void> _pushPermissionAsked = Future<void>.value();
 
   /// Fires the iOS ATT prompt only for users who have completed onboarding
   /// (i.e. are authenticated), and only after a short delay so they see
@@ -146,133 +221,103 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       final appState = context.read<AppCubit>().state;
       if (appState.status != AuthStatus.authenticated) return;
+      await _pushPermissionAsked;
       await Future<void>.delayed(const Duration(seconds: 3));
       if (!mounted) return;
       await AnalyticsService.instance.requestTrackingConsentIfNeeded();
     });
   }
 
-  void _setupNotificationNavigation() {
-    NotificationService.instance.onNotificationTap =
-        (Map<String, dynamic> data) {
-      final appRouter = getIt<AppRouter>();
-      log('Notification tapped with data: $data');
+  /// Navigation for a tapped push. Returns false — keeping the tap pending
+  /// in NotificationService — while the session is not authenticated or
+  /// this screen is gone.
+  bool _handleNotificationTap(Map<String, dynamic> data) {
+    if (!mounted) return false;
+    final state = context.read<AppCubit>().state;
+    if (state.status != AuthStatus.authenticated) {
+      log('Notification tap kept until the session is authenticated');
+      return false;
+    }
+    final appRouter = getIt<AppRouter>();
+    final currentUserId = state.user.id?.toString();
+    final destination = resolvePushDestination(data);
+    log('Notification tapped: ${destination.kind.name}');
 
-      // Get AppCubit - it's available through the widget tree at this point
-      final appCubit = context.read<AppCubit>();
-      final state = appCubit.state;
-
-      // Check if user is authenticated
-      if (state.status != AuthStatus.authenticated) {
-        log('User not authenticated, ignoring notification navigation');
-        return;
-      }
-
-      // Extract notification data
-      final type = data['type'] as String?;
-      final typeIdentifier = data['type_identifier'];
-
-      if (type == null || type.isEmpty) {
-        log('Notification type is null or empty');
-        return;
-      }
-
-      // Route based on notification type and user role
-      try {
-        switch (type) {
-          case 'chat':
-          case 'conversation':
-            // Navigate to chat screen
-            if (typeIdentifier != null) {
-              appRouter.push(
-                ConvesationChatRoute(
-                  conversationId: typeIdentifier.toString(),
-                  currentUserId: state.user.id.toString(),
-                ),
-              );
-            }
-
-          case 'appointment':
-            // Different routes for stylists vs customers
-            if (typeIdentifier != null) {
-              if (state.isStylist) {
-                appRouter.push(
-                  SellerAppointmentDetailsRoute(
-                    appointmentId: typeIdentifier.toString(),
-                  ),
-                );
-              } else if (state.isCustomer) {
-                // Navigate to customer appointments calendar
-                appRouter.push(
-                  UpdateCreateAppointmentRoute(
-                    appointmentId: typeIdentifier.toString(),
-                  ),
-                );
-              }
-            }
-
-          case 'payment':
-          case 'wallet':
-            // Navigate to wallet (customers only)
-            if (state.isCustomer) {
-              appRouter.push(const CustomerWalletRoute());
-            } else {
-              appRouter.push(const SellerEarningRoute());
-            }
-
-          case 'dispute':
-            // Navigate to disputes
-            final token = getIt<LocalKeyStorage>().accessToken;
-            if (token == null) return;
-            final supportUrl =
-                Environment().config.apiHost.replaceAll('api', 'disputes');
-            context.router.pushWidget(
-              SupportWebViewWidget(
-                supportUrl: supportUrl,
-                authToken: token,
-              ),
-            );
-
-          case 'stylist_approved':
-            // Stylist approval push. The SellerProfileMgtCubit already
-            // refreshes the profile on its own listener when this arrives,
-            // so we only need to make sure the stylist lands on the main
-            // app; the availability toggle will already read ON.
-            if (state.isStylist) {
-              appRouter.replaceAll([const MainRoute()]);
-            }
-
-          case 'payment_request':
-            // Payment request push (typically pending → paid status change).
-            // Push payload should include conversation_id so we can open the
-            // exact thread. Fallback to the conversations list so the user
-            // can find it manually if the field is missing.
-            final conversationId = data['conversation_id']?.toString();
-            if (conversationId != null && conversationId.isNotEmpty) {
-              appRouter.push(
-                ConvesationChatRoute(
-                  conversationId: conversationId,
-                  currentUserId: state.user.id.toString(),
-                ),
-              );
-            } else {
-              appRouter.push(ConversationListRoute());
-            }
-
-          case 'notification':
-          case 'general':
-            // Navigate to notifications list
-            appRouter.push(const NotificationsRoute());
-
-          default:
-            log('Unknown notification type: $type');
-            // Default: navigate to notifications list
-            appRouter.push(const NotificationsRoute());
+    switch (destination.kind) {
+      case PushDestinationKind.conversation:
+        if (currentUserId == null) {
+          appRouter.push(ConversationListRoute());
+          return true;
         }
-      } catch (e, stackTrace) {
-        log('Error navigating from notification: $e', stackTrace: stackTrace);
-      }
-    };
+        final conversationId = destination.id!;
+        ChatConversation? match;
+        for (final c in context
+                .read<ConversationsCubit>()
+                .state
+                .conversationsState
+                .data ??
+            const <ChatConversation>[]) {
+          if (c.id?.toString() == conversationId) {
+            match = c;
+            break;
+          }
+        }
+        appRouter.push(
+          ConvesationChatRoute(
+            conversationId: conversationId,
+            currentUserId: currentUserId,
+            recipient: match?.recipient,
+            initiator: match?.initiator,
+          ),
+        );
+      case PushDestinationKind.conversationList:
+        appRouter.push(ConversationListRoute());
+      case PushDestinationKind.appointment:
+        final appointmentId = destination.id!;
+        appRouter.push(
+          state.isStylist
+              ? SellerAppointmentDetailsRoute(appointmentId: appointmentId)
+              : UpdateCreateAppointmentRoute(appointmentId: appointmentId),
+        );
+      case PushDestinationKind.appointmentList:
+        if (state.isStylist) {
+          context.read<SellerAppointMgtCubit>().getCalendarAppointment();
+          appRouter.push(const SellerAppointmentsCalendarRoute());
+        } else {
+          context.read<CustomerAppointmentsCubit>().getCalendarAppointment();
+          appRouter.push(const CustomerAppointmentsCalendarRoute());
+        }
+      case PushDestinationKind.wallet:
+        appRouter.push(
+          state.isCustomer
+              ? const CustomerWalletRoute()
+              : const SellerEarningRoute(),
+        );
+      case PushDestinationKind.dispute:
+        // Signed in on the website with a one-time session code.
+        appRouter.pushWidget(
+          const SupportWebViewWidget(title: 'Disputes', webPath: 'disputes'),
+        );
+      case PushDestinationKind.profile:
+        appRouter.push(
+          state.isStylist
+              ? const SellerProfileManagementRoute()
+              : const CustomerProfileMgtRoute(),
+        );
+      case PushDestinationKind.home:
+        // Stylist approval: the profile refresh already ran (profile
+        // topic); land the stylist on the main app.
+        if (state.isStylist) appRouter.replaceAll([const MainRoute()]);
+      case PushDestinationKind.notifications:
+        appRouter.push(const NotificationsRoute());
+      case PushDestinationKind.safetyReport:
+        appRouter.pushWidget(
+          SafetyReportDetailScreen(reference: destination.id!),
+        );
+      case PushDestinationKind.safetyReports:
+        appRouter.pushWidget(const SafetyReportsScreen());
+    }
+    return true;
   }
 
   Future<void> _checkLocationPermission() async {
@@ -317,10 +362,25 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   /// already display the new message inline). This is the in-app counterpart
   /// to OS push notifications — needed because OS banners don't show when the
   /// app is in the foreground.
+  /// Foreground push types this screen presents in-app (below); the
+  /// notification service shows no system banner for them.
+  static const _inAppPushTypes = {
+    'stylist_approved',
+    'safety_checkin',
+    'appointment',
+    'chat',
+    'message',
+    'conversation',
+  };
+
   void _setupInAppChatToast() {
+    NotificationService.instance.presentsInApp =
+        (data) => mounted && _inAppPushTypes.contains(data['type']?.toString());
     _chatNotifSub = NotificationService.instance.updates.listen((data) {
       final type = data['type'] as String?;
       if (!mounted) return;
+      // Data-only pushes only refresh; they never interrupt the user.
+      if (isSilentPush(data)) return;
 
       // Stylist approval — celebrate it in-app. The SellerProfileMgtCubit
       // handles the state refresh independently via its own listener, so
@@ -345,6 +405,38 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
       // New appointment push — show an in-app toast with a "View" action.
       // Skip when the user is already on an appointment screen (they'll see
       // it inline once the list refreshes).
+      // A check-in while the appointment is not on screen: a discreet
+      // prompt that opens the appointment (its safety panel shows the
+      // check-in). The panel itself refreshes from the safety topic.
+      if (type == 'safety_checkin') {
+        final appointmentId = data['appointment_id']?.toString();
+        final router = getIt<AppRouter>();
+        final current = router.current.name;
+        if (appointmentId == null ||
+            appointmentId.isEmpty ||
+            current == SellerAppointmentDetailsRoute.name ||
+            current == UpdateCreateAppointmentRoute.name) {
+          return;
+        }
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: const Text(
+              'Quick check-in from Snipfair',
+              style: TextStyle(color: Colors.white),
+            ),
+            backgroundColor: AppColors.primaryColor,
+            behavior: SnackBarBehavior.floating,
+            action: SnackBarAction(
+              label: 'Open',
+              textColor: Colors.white,
+              onPressed: () => _handleNotificationTap(data),
+            ),
+            duration: const Duration(seconds: 8),
+          ),
+        );
+        return;
+      }
+
       if (type == 'appointment') {
         final appRouterForAppt = getIt<AppRouter>();
         final currentRouteName = appRouterForAppt.current.name;
@@ -410,6 +502,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
             label: 'Open',
             textColor: Colors.white,
             onPressed: () {
+              if (!mounted) return;
               context.read<ConversationsCubit>().fetchConversations();
               // Prefer routing directly into the specific conversation
               // (type_identifier = conversation id per backend contract).
@@ -437,11 +530,14 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    NotificationService.instance.clearTapHandler(_handleNotificationTap);
+    NotificationService.instance.presentsInApp = null;
     _chatNotifSub?.cancel();
     _tipRecoverySub?.cancel();
+    _sessionExpirySub?.cancel();
     // Defensive: cubit's onLogout also stops this, but if MainScreen ever
     // unmounts for any other reason, don't leave a timer running.
-    getIt<ConversationsCubit>().stopPollingConversations();
+    _conversationsCubit.stopPollingConversations();
     super.dispose();
   }
 
@@ -570,12 +666,12 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
             ),
             BlocBuilder<NotificationsCubit, NotificationsState>(
               buildWhen: (prev, curr) =>
+                  prev.unreadCount != curr.unreadCount ||
                   prev.notificationsListState != curr.notificationsListState,
               builder: (context, notifState) {
-                final items =
-                    notifState.notificationsListState.data ?? const [];
+                // The server's count (one source for the badge everywhere).
                 final unreadCount =
-                    items.where((n) => n.isRead == false).length;
+                    context.read<NotificationsCubit>().unreadCount;
                 return Stack(
                   clipBehavior: Clip.none,
                   alignment: Alignment.center,
@@ -589,9 +685,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                           AppHelper.showAuthenticationRequired(context);
                           return;
                         }
-                        context
-                            .read<NotificationsCubit>()
-                            .fetchNotifications(isInitial: true);
+                        context.read<NotificationsCubit>().refresh();
                         context.router.push(const NotificationsRoute());
                       },
                       icon: const Icon(
@@ -702,15 +796,20 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
           selectedItemColor: AppColors.primaryColor,
           backgroundColor: AppColors.white,
           onTap: (index) {
+            final isAuthenticated = context.read<AppCubit>().state.status ==
+                AuthStatus.authenticated;
             if (appState.isCustomer) {
               if (index == 2) {
-                final isAuthenticated = context.read<AppCubit>().state.status ==
-                    AuthStatus.authenticated;
                 if (!isAuthenticated) {
                   AppHelper.showAuthenticationRequired(context);
                   return;
                 }
               }
+            }
+            // Refresh the tab's data when it is older than 60 s.
+            final tab = appTabAt(index, isStylist: appState.isStylist);
+            if (isAuthenticated && tab != null) {
+              getIt<AppRefreshCoordinator>().onTabSelected(tab);
             }
             tabsRouter.setActiveIndex(index);
           },

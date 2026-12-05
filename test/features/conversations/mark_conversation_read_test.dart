@@ -27,7 +27,7 @@ void main() {
     repo = _MockProfileRepository();
     cubit = ConversationsCubit(repo);
 
-    when(() => repo.getChatMessages(any()))
+    when(() => repo.getChatMessages(any(), afterId: any(named: 'afterId')))
         .thenAnswer((_) async => ApiResult.success(data: unreadThread()));
     when(
       () => repo.markMessageAsRead(
@@ -52,14 +52,20 @@ void main() {
     await cubit.fetchChatMessages('11');
     await cubit.markConversationAsRead('11', currentUserId: '7');
 
-    // Two inbound unread messages -> two PATCHes. The message the current
-    // user sent, and the already-read one, are left alone.
+    // Two inbound unread messages -> ONE request: the server marks every
+    // unread message of the thread (the newest id carries the receipt).
     verify(
       () => repo.markMessageAsRead(
         conversationId: '11',
         messageId: any(named: 'messageId'),
       ),
-    ).called(2);
+    ).called(1);
+    // Locally they read as read at once, so the screen does not ask again.
+    expect(
+      (cubit.state.chatMessagesState.data ?? const <ChatMessage>[])
+          .where((m) => m.senderId != '7' && (m.isRead ?? false) == false),
+      isEmpty,
+    );
   });
 
   test('clears the badge count once the conversation is opened', () async {
@@ -98,7 +104,7 @@ void main() {
   });
 
   test('is a no-op when there is nothing unread', () async {
-    when(() => repo.getChatMessages(any())).thenAnswer(
+    when(() => repo.getChatMessages(any(), afterId: any(named: 'afterId'))).thenAnswer(
       (_) async => ApiResult.success(
         data: ChatMessageList(
           data: [ChatMessage(id: 1, senderId: '99', isRead: true)],

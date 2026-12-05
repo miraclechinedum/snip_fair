@@ -2,6 +2,8 @@ import 'package:iconsax/iconsax.dart';
 import 'package:flutter/material.dart';
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:snip_fair/features/account/face_verification/views/face_verification_required_dialog.dart';
+import 'package:snip_fair/features/safety/widgets/appointment_messaging_section.dart';
 import 'package:snip_fair/core/utils/distance_format.dart';
 import 'package:snip_fair/core/di/injector.dart';
 import 'package:snip_fair/core/utils/utils.dart';
@@ -31,6 +33,14 @@ import 'package:snip_fair/features/appointments/update_create_appointment/widget
 import 'package:snip_fair/core/utils/peach_payment_log.dart';
 import 'package:snip_fair/core/domain/entities/checkout_payment/checkout_payment_data.dart';
 import 'package:snip_fair/features/appointments/update_create_appointment/widgets/appointment_card_payment_notice.dart';
+import 'package:snip_fair/core/errors/domain_error.dart';
+import 'package:snip_fair/features/account/identity_verification/views/identity_verification_screen.dart';
+import 'package:snip_fair/core/presentation/widgets/verified_badge.dart';
+import 'package:snip_fair/core/domain/entities/appointment_lifecycle/appointment_lifecycle.dart';
+import 'package:snip_fair/features/appointments/lifecycle/cubit/appointment_lifecycle_cubit.dart';
+import 'package:snip_fair/features/appointments/lifecycle/widgets/lifecycle_common.dart';
+import 'package:snip_fair/features/appointments/lifecycle/widgets/customer_lifecycle_section.dart';
+import 'package:snip_fair/features/safety/widgets/appointment_safety_panel.dart';
 // ignore_for_file: unawaited_futures
 
 @RoutePage()
@@ -47,23 +57,30 @@ class UpdateCreateAppointmentScreen extends StatefulWidget
 
   @override
   Widget wrappedRoute(BuildContext context) {
-    return BlocProvider(
-      create: (context) => getIt<UpdateCreateAppointmentCubit>()
-        ..initialize(
-          context,
-          portfolioId: portfolioId,
-          appointmentId: appointmentId,
-        )
-        ..onAddressChanged(
-          context
-                  .read<CustomerProfileMgtCubit>()
-                  .state
-                  .profileDetails
-                  .data
-                  ?.user
-                  ?.country ??
-              '',
+    return MultiBlocProvider(
+      providers: [
+        BlocProvider(
+          create: (context) => getIt<UpdateCreateAppointmentCubit>()
+            ..initialize(
+              context,
+              portfolioId: portfolioId,
+              appointmentId: appointmentId,
+            )
+            ..onAddressChanged(
+              context
+                      .read<CustomerProfileMgtCubit>()
+                      .state
+                      .profileDetails
+                      .data
+                      ?.user
+                      ?.country ??
+                  '',
+            ),
         ),
+        // Lifecycle v2 actions (meet-up code, completion, reschedule). Its
+        // meet-up code lives only as long as this screen.
+        BlocProvider(create: (context) => getIt<AppointmentLifecycleCubit>()),
+      ],
       child: this,
     );
   }
@@ -178,11 +195,11 @@ class _UpdateCreateAppointmentScreenState
                     AppHelper.showAppDialog<void>(
                       context,
                       OnFailDialogContent(
-                        subtext: (state.fetchAppointmentState.error!
-                                    as RemoteException)
-                                .errorResponse
-                                ?.message ??
-                            'Something went wrong, please try again later.',
+                        subtext: remoteErrorMessage(
+                          state.fetchAppointmentState.error,
+                          fallback:
+                              'Something went wrong, please try again later.',
+                        ),
                         onDoneCallback: (_) {
                           context.router.pop();
                         },
@@ -201,10 +218,27 @@ class _UpdateCreateAppointmentScreenState
                       listener: (context, state) {
                         final s = state.cardCheckoutState;
                         if (s.hasError) {
+                          final error = DomainError.from(
+                            s.error,
+                            fallback:
+                                'Unable to start payment. Please try again.',
+                          );
+                          if (error.kind ==
+                              DomainErrorKind.identityVerificationRequired) {
+                            _showVerificationRequired(context, error.message);
+                            return;
+                          }
+                          if (error.kind ==
+                              DomainErrorKind.faceVerificationRequired) {
+                            showFaceVerificationRequiredDialog(
+                              context,
+                              action: FaceRequiredAction.book,
+                            );
+                            return;
+                          }
                           AppHelper.showSnackBar(
                             context,
-                            message:
-                                'Unable to start payment. Please try again.',
+                            message: error.message,
                           );
                           return;
                         }
@@ -306,14 +340,32 @@ class _UpdateCreateAppointmentScreenState
                           ..getWalletTransactions();
                       } else if (state
                           .updateOrCreateAppointmentState.hasError) {
+                        // USER_BLOCKED, STYLIST_NOT_BOOKABLE,
+                        // IDENTITY_VERIFICATION_REQUIRED, ... in one place.
+                        final error = DomainError.from(
+                          state.updateOrCreateAppointmentState.error,
+                          fallback:
+                              'Something went wrong, please try again later.',
+                        );
+                        if (error.kind ==
+                            DomainErrorKind.identityVerificationRequired) {
+                          _showVerificationRequired(context, error.message);
+                          return;
+                        }
+                        // Booking needs a passed face check: guide, then
+                        // the customer comes back and books.
+                        if (error.kind ==
+                            DomainErrorKind.faceVerificationRequired) {
+                          showFaceVerificationRequiredDialog(
+                            context,
+                            action: FaceRequiredAction.book,
+                          );
+                          return;
+                        }
                         AppHelper.showAppDialog<void>(
                           context,
                           OnFailDialogContent(
-                            subtext: (state.updateOrCreateAppointmentState
-                                        .error! as RemoteException)
-                                    .errorResponse
-                                    ?.message ??
-                                'Something went wrong, please try again later.',
+                            subtext: error.message,
                             onDoneCallback: (_) {
                               context.router.pop();
                             },
@@ -327,7 +379,8 @@ class _UpdateCreateAppointmentScreenState
                         previous.fetchAppointmentState !=
                             current.fetchAppointmentState ||
                         previous.updateOrCreateAppointmentState !=
-                            current.updateOrCreateAppointmentState,
+                            current.updateOrCreateAppointmentState ||
+                        previous.isRescheduling != current.isRescheduling,
                     builder: (context, state) {
                       if (state.fetchPortfolioState.isLoading ||
                           state.fetchAppointmentState.isLoading ||
@@ -357,11 +410,14 @@ class _UpdateCreateAppointmentScreenState
                             children: [
                               const AppointmentHeader(),
                               16.verticalSpace,
-                              if (state.fetchAppointmentState.data == null) ...[
+                              if (state.fetchAppointmentState.data == null ||
+                                  state.isRescheduling) ...[
+                                if (state.isRescheduling) ...[
+                                  const RescheduleHeader(),
+                                  12.verticalSpace,
+                                ],
                                 const SelectDateWidget(),
                                 16.verticalSpace,
-                              ],
-                              if (state.fetchAppointmentState.data == null) ...[
                                 const SelectTimeWIdget(),
                                 16.verticalSpace,
                               ],
@@ -593,14 +649,31 @@ class AppointmentHeader extends StatelessWidget {
                         fontWeight: FontWeight.w600,
                         maxLines: 2,
                       ),
-                      AppText(
-                        text: state.fetchPortfolioState.data?.user
-                                ?.stylistProfile?.businessName ??
-                            '',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        maxLines: 1,
-                        color: AppColors.primaryColor,
+                      Row(
+                        children: [
+                          Flexible(
+                            child: AppText(
+                              text: state.fetchPortfolioState.data?.user
+                                      ?.stylistProfile?.businessName ??
+                                  '',
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              maxLines: 1,
+                              color: AppColors.primaryColor,
+                            ),
+                          ),
+                          4.horizontalSpace,
+                          // Only the backend's identity_verified == true.
+                          VerifiedBadge(
+                            size: 14,
+                            verified: state.fetchAppointmentState.data
+                                    ?.counterpartyIdentityVerified ??
+                                state.fetchAppointmentState.data?.stylist
+                                    ?.identityVerified ??
+                                state.fetchSellerDetailsState.data
+                                    ?.identityVerified,
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -626,6 +699,27 @@ class BookingSummary extends StatelessWidget {
   const BookingSummary({
     super.key,
   });
+
+  /// Opens the conversation; a USER_BLOCKED answer (state changed since the
+  /// page loaded) re-reads the appointment so the block state is current.
+  void _messageStylist(BuildContext context, String? stylistId) {
+    if (stylistId == null || stylistId.isEmpty) return;
+    final cubit = context.read<UpdateCreateAppointmentCubit>();
+    final appointmentId = cubit.state.fetchAppointmentState.data?.id;
+    context
+        .read<ConversationsCubit>()
+        .startConversation(
+          stylistId,
+          onBlocked: appointmentId == null
+              ? null
+              : () => cubit.refreshAppointmentStatus(appointmentId.toString()),
+        )
+        .then((conversation) {
+      if (conversation == null || !context.mounted) return;
+      context.router
+          .push(ConversationListRoute(chatConversation: conversation));
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -793,9 +887,12 @@ class BookingSummary extends StatelessWidget {
                 ],
               ),
               8.verticalSpace,
+              // Legacy v1: the customer's own security code (absent for v2
+              // bookings and never sent to stylists).
               if (state.fetchAppointmentState.hasSuccess &&
-                  state
-                      .fetchAppointmentState.data!.status.isApprovedStatus) ...[
+                  state.fetchAppointmentState.data!.status.isApprovedStatus &&
+                  codeSuffix(state.fetchAppointmentState.data!.appointmentCode)
+                      .isNotEmpty) ...[
                 Container(
                   width: double.infinity,
                   margin: const EdgeInsets.only(bottom: 12),
@@ -840,25 +937,24 @@ class BookingSummary extends StatelessWidget {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 AppText(
-                                  text: state.fetchAppointmentState.data
-                                          ?.appointmentCode
-                                          ?.split('-')
-                                          .last
-                                          .toString() ??
-                                      '',
+                                  text: codeSuffix(
+                                    state.fetchAppointmentState.data
+                                        ?.appointmentCode,
+                                  ),
                                   fontSize: 22,
                                   fontWeight: FontWeight.bold,
                                   color: const Color(0xff15B55A),
                                 ),
                                 10.horizontalSpace,
                                 GestureDetector(
+                                  // The code exactly as shown (leading
+                                  // zeros and letters included).
                                   onTap: () => AppHelper.copyToClipboard(
                                     context,
-                                    state.fetchAppointmentState.data
-                                            ?.appointmentCode
-                                            .pickNumber()
-                                            .toString() ??
-                                        '',
+                                    codeSuffix(
+                                      state.fetchAppointmentState.data
+                                          ?.appointmentCode,
+                                    ),
                                   ),
                                   child: const Icon(
                                     Icons.copy,
@@ -871,7 +967,7 @@ class BookingSummary extends StatelessWidget {
                             12.verticalSpace,
                             const AppText(
                               text:
-                                  'show this code to your stylist to verify appoinment',
+                                  'Show this code to your stylist when you meet. Never share it before you meet.',
                               fontSize: 12,
                               textAlign: TextAlign.center,
                             ),
@@ -882,9 +978,12 @@ class BookingSummary extends StatelessWidget {
                   ),
                 ),
               ],
+              // Legacy v1, in progress: the completion code. Shared only once
+              // the service is finished.
               if (state.fetchAppointmentState.hasSuccess &&
-                  state.fetchAppointmentState.data!.status
-                      .isConfirmedStatus) ...[
+                  state.fetchAppointmentState.data!.status.isInProgressStatus &&
+                  codeSuffix(state.fetchAppointmentState.data!.completionCode)
+                      .isNotEmpty) ...[
                 Container(
                   width: double.infinity,
                   margin: const EdgeInsets.only(bottom: 12),
@@ -896,7 +995,7 @@ class BookingSummary extends StatelessWidget {
                   child: Column(
                     children: [
                       const AppText(
-                        text: 'Job Completed',
+                        text: 'In progress',
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
                       ),
@@ -914,7 +1013,7 @@ class BookingSummary extends StatelessWidget {
                         child: Column(
                           children: [
                             const AppText(
-                              text: 'Security Code',
+                              text: 'Completion Code',
                               textAlign: TextAlign.center,
                               fontWeight: FontWeight.w600,
                             ),
@@ -923,12 +1022,10 @@ class BookingSummary extends StatelessWidget {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 AppText(
-                                  text: state.fetchAppointmentState.data
-                                          ?.completionCode
-                                          ?.split('-')
-                                          .last
-                                          .toString() ??
-                                      '',
+                                  text: codeSuffix(
+                                    state.fetchAppointmentState.data
+                                        ?.completionCode,
+                                  ),
                                   fontSize: 22,
                                   fontWeight: FontWeight.bold,
                                   color: AppColors.primaryColor,
@@ -937,11 +1034,10 @@ class BookingSummary extends StatelessWidget {
                                 GestureDetector(
                                   onTap: () => AppHelper.copyToClipboard(
                                     context,
-                                    state.fetchAppointmentState.data
-                                            ?.completionCode
-                                            .pickNumber()
-                                            .toString() ??
-                                        '',
+                                    codeSuffix(
+                                      state.fetchAppointmentState.data
+                                          ?.completionCode,
+                                    ),
                                   ),
                                   child: const Icon(
                                     Icons.copy,
@@ -954,7 +1050,7 @@ class BookingSummary extends StatelessWidget {
                             12.verticalSpace,
                             const AppText(
                               text:
-                                  'show this code to your stylist to verify job completion',
+                                  "Only share this code with your stylist once the service is finished and you're happy with it.",
                               fontSize: 12,
                               textAlign: TextAlign.center,
                             ),
@@ -965,6 +1061,44 @@ class BookingSummary extends StatelessWidget {
                     ],
                   ),
                 ),
+              ],
+              // Lifecycle v2 (new backends): actions strictly from
+              // lifecycle.available_actions.
+              if (state.fetchAppointmentState.data?.lifecycle
+                  case final lifecycle?) ...[
+                if (state.isRescheduling)
+                  const RescheduleControls()
+                else
+                  BlocListener<UpdateCreateAppointmentCubit,
+                      UpdateCreateAppointmentState>(
+                    listenWhen: (p, c) =>
+                        p.cancelBookingState != c.cancelBookingState,
+                    listener: _onCancelBookingChanged,
+                    child: CustomerLifecycleSection(
+                      appointment: state.fetchAppointmentState.data!,
+                      cancelBusy: state.cancelBookingState.isLoading,
+                      onReschedule: context
+                          .read<UpdateCreateAppointmentCubit>()
+                          .startReschedule,
+                      onCancel: () => _confirmCancel(context),
+                    ),
+                  ),
+                if (showsSafetyPanel(lifecycle)) ...[
+                  AppointmentSafetyPanel(
+                    appointmentId:
+                        state.fetchAppointmentState.data!.id?.toString() ?? '',
+                    viewerRole: 'customer',
+                    status: state.fetchAppointmentState.data!.status ?? '',
+                    availableActions: lifecycle.availableActions,
+                    counterpartyUserId:
+                        state.fetchAppointmentState.data!.stylistId ??
+                            state.fetchAppointmentState.data!.stylist?.id
+                                ?.toString(),
+                    counterpartyName:
+                        state.fetchAppointmentState.data!.stylist?.name,
+                  ),
+                  12.verticalSpace,
+                ],
               ],
               // Payment method picker — visible when about to book (either
               // a first booking, or Book Again on a completed appointment).
@@ -1182,33 +1316,39 @@ class BookingSummary extends StatelessWidget {
                   },
                 ),
                 12.verticalSpace,
-                CustomButton(
-                  title: 'Rate this service',
-                  onPressed: () {
-                    final cubit = context.read<UpdateCreateAppointmentCubit>();
-                    final appointment = state.fetchAppointmentState.data!;
-                    AppHelper.showCustomModalBottomSheet<void>(
-                      context: context,
-                      modal: SubmitReviewBottomSheet(
-                        onSubmit: (rating, comment) => cubit.reviewAppointment(
-                            rating: rating, comment: comment),
-                        onSuccess: () {
-                          final freshAppointment =
-                              cubit.state.fetchAppointmentState.data!;
-                          AppHelper.showAppDialog<void>(
-                            context,
-                            _ReviewSuccessDialog(
-                              onTipPressed: freshAppointment.hasBeenTipped
-                                  ? null
-                                  : () => TipFlow.startForBooking(context, cubit),
-                            ),
-                          );
-                        },
-                      ),
-                      isDarkMode: false,
-                    );
-                  },
-                ),
+                if (state.fetchAppointmentState.data!.lifecycle?.can(
+                      AppointmentAction.review,
+                    ) ??
+                    true)
+                  CustomButton(
+                    title: 'Rate this service',
+                    onPressed: () {
+                      final cubit =
+                          context.read<UpdateCreateAppointmentCubit>();
+                      AppHelper.showCustomModalBottomSheet<void>(
+                        context: context,
+                        modal: SubmitReviewBottomSheet(
+                          onSubmit: (rating, comment) =>
+                              cubit.reviewAppointment(
+                                  rating: rating, comment: comment),
+                          onSuccess: () {
+                            final freshAppointment =
+                                cubit.state.fetchAppointmentState.data!;
+                            AppHelper.showAppDialog<void>(
+                              context,
+                              _ReviewSuccessDialog(
+                                onTipPressed: freshAppointment.hasBeenTipped
+                                    ? null
+                                    : () =>
+                                        TipFlow.startForBooking(context, cubit),
+                              ),
+                            );
+                          },
+                        ),
+                        isDarkMode: false,
+                      );
+                    },
+                  ),
                 12.verticalSpace,
                 BlocBuilder<UpdateCreateAppointmentCubit,
                     UpdateCreateAppointmentState>(
@@ -1224,153 +1364,44 @@ class BookingSummary extends StatelessWidget {
                 ),
               ],
               12.verticalSpace,
-              if (state.fetchAppointmentState.hasSuccess &&
-                  (state.fetchAppointmentState.data!.status.isPendingStatus ||
-                      state.fetchAppointmentState.data!.status
-                          .isApprovedStatus ||
-                      state.fetchAppointmentState.data!.status
-                          .isConfirmedStatus)) ...[
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: BlocConsumer<UpdateCreateAppointmentCubit,
-                      UpdateCreateAppointmentState>(
-                    listenWhen: (previous, current) =>
-                        previous.rescheduleBookingState !=
-                        current.rescheduleBookingState,
-                    listener: (context, state) {
-                      if (state.rescheduleBookingState.hasSuccess) {
-                        context.router.popAndPush(
-                          UpdateCreateAppointmentRoute(
-                            portfolioId:
-                                state.fetchPortfolioState.data!.id.toString(),
-                          ),
-                        );
-
-                        context
-                            .read<CustomerAppointmentsCubit>()
-                            .getAppointments();
-                      }
-
-                      if (state.rescheduleBookingState.hasError) {
-                        AppHelper.showSnackBar(
-                          context,
-                          message: (state.rescheduleBookingState.error!
-                                      as RemoteException)
-                                  .errorResponse
-                                  ?.message ??
-                              'Failed to reschedule booking',
-                        );
-                      }
-                    },
-                    builder: (context, state) {
-                      return CustomButton(
-                        title: 'Reschedule Booking',
-                        isLoading: state.rescheduleBookingState.isLoading,
-                        onPressed: () {
-                          AppHelper.showAppDialog<void>(
-                            context,
-                            OnConfirmDialog(
-                              title: 'Reschedule Appointment',
-                              icon: const Icon(
-                                Iconsax.warning_2,
-                                size: 60,
-                                color: Colors.orange,
-                              ),
-                              content:
-                                  "Are you sure you want to reschedule this appointment? This can't be undone.",
-                              onConfirmed: (_) {
-                                context
-                                    .read<UpdateCreateAppointmentCubit>()
-                                    .rescheduleAppointment();
-                              },
-                            ),
-                          );
-                        },
-                      );
-                    },
+              // Cancel / reschedule come only from lifecycle.available_actions
+              // (CustomerLifecycleSection above). Without that block the app
+              // offers no action: it never decides from the status alone.
+              if (state.fetchAppointmentState.hasSuccess)
+                // An existing booking: the backend's block state decides
+                // between Send a Message, Unblock and an explanation.
+                AppointmentMessagingSection(
+                  blockState: state.fetchAppointmentState.data!.blockState,
+                  counterpartyUserId: state
+                          .fetchAppointmentState.data!.stylistId ??
+                      state.fetchAppointmentState.data!.stylist?.id?.toString(),
+                  counterpartyName:
+                      state.fetchAppointmentState.data!.stylist?.name,
+                  onMessage: () => _messageStylist(
+                    context,
+                    state.fetchAppointmentState.data!.stylistId ??
+                        state.fetchAppointmentState.data!.stylist?.id
+                            ?.toString(),
                   ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: BlocConsumer<UpdateCreateAppointmentCubit,
-                      UpdateCreateAppointmentState>(
-                    listenWhen: (previous, current) =>
-                        previous.cancelBookingState !=
-                        current.cancelBookingState,
-                    listener: (context, state) {
-                      if (state.cancelBookingState.hasSuccess) {
-                        context.router.pop();
-                        context
-                            .read<CustomerAppointmentsCubit>()
-                            .getAppointments();
-                      }
-
-                      if (state.cancelBookingState.hasError) {
-                        AppHelper.showSnackBar(
-                          context,
-                          message: (state.rescheduleBookingState.error!
-                                      as RemoteException)
-                                  .errorResponse
-                                  ?.message ??
-                              'Failed to cancel booking',
-                        );
-                      }
-                    },
-                    builder: (context, state) {
-                      return CustomButton(
-                        title: 'Cancel Booking',
-                        isLoading: state.cancelBookingState.isLoading,
-                        onPressed: () {
-                          AppHelper.showAppDialog<void>(
-                            context,
-                            OnConfirmDialog(
-                              title: 'Cancel Appointment',
-                              icon: const Icon(
-                                Iconsax.warning_2,
-                                size: 60,
-                                color: Colors.orange,
-                              ),
-                              content:
-                                  "Are you sure you want to cancel this appointment? This can't be undone.",
-                              onConfirmed: (_) {
-                                context
-                                    .read<UpdateCreateAppointmentCubit>()
-                                    .cancelAppointment();
-                              },
-                            ),
-                          );
-                        },
-                        gradient: null,
-                        background: Colors.white,
-                        textColor: AppColors.black,
-                        borderColor: AppColors.grey1,
-                        isOutline: true,
-                      );
-                    },
+                  onRefresh: () => context
+                      .read<UpdateCreateAppointmentCubit>()
+                      .refreshAppointmentStatus(
+                        state.fetchAppointmentState.data!.id.toString(),
+                      ),
+                )
+              else if (state.fetchAppointmentState.isIdle &&
+                  state.fetchPortfolioState.data?.userId != null)
+                // Before booking: an enquiry to the stylist (blocked stylists
+                // are hidden from discovery and refused by the server).
+                CustomButton(
+                  title: 'Send a Message',
+                  onPressed: () => _messageStylist(
+                    context,
+                    state.fetchPortfolioState.data!.userId.toString(),
                   ),
+                  gradient: null,
+                  background: const Color(0xff374757),
                 ),
-              ],
-              CustomButton(
-                title: 'Send a Message',
-                onPressed: () {
-                  context
-                      .read<ConversationsCubit>()
-                      .startConversation(
-                        state.fetchPortfolioState.data!.userId.toString(),
-                      )
-                      .then(
-                    (conversation) {
-                      if (conversation == null) return;
-
-                      context.router.push(
-                        ConversationListRoute(chatConversation: conversation),
-                      );
-                    },
-                  );
-                },
-                gradient: null,
-                background: const Color(0xff374757),
-              ),
               12.verticalSpace,
               const Center(
                 child: AppText(
@@ -1381,15 +1412,14 @@ class BookingSummary extends StatelessWidget {
                 ),
               ),
               12.verticalSpace,
+              // The backend decides (status AND time): e.g. a completed
+              // appointment within 24 h, or a paid booking that lapsed
+              // without starting.
               if (state.fetchAppointmentState.hasSuccess &&
-                  (state.fetchAppointmentState.data!.status.isApprovedStatus ||
-                      state.fetchAppointmentState.data!.status
-                          .isCompletedStatus ||
-                      state.fetchAppointmentState.data!.status
-                          .isCanceledStatus ||
-                      state.fetchAppointmentState.data!.status
-                          .isConfirmedStatus ||
-                      state.fetchAppointmentState.data!.status.isPendingStatus))
+                  lifecycleAllows(
+                    state.fetchAppointmentState.data!.lifecycle,
+                    AppointmentAction.dispute,
+                  ))
                 Center(
                   child: GestureDetector(
                     onTap: () {
@@ -1418,6 +1448,143 @@ class BookingSummary extends StatelessWidget {
                 ),
             ],
           ),
+        );
+      },
+    );
+  }
+}
+
+/// `IDENTITY_VERIFICATION_REQUIRED` on booking: explain, and offer the
+/// verification screen.
+void _showVerificationRequired(BuildContext context, String message) {
+  showDialog<void>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('Identity verification needed'),
+      content: Text(message),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(),
+          child: const Text('Not now'),
+        ),
+        TextButton(
+          onPressed: () {
+            Navigator.of(dialogContext).pop();
+            openIdentityVerification(context);
+          },
+          child: const Text('Verify my identity'),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Cancel outcome (both the legacy and the lifecycle cancel button).
+void _onCancelBookingChanged(
+  BuildContext context,
+  UpdateCreateAppointmentState state,
+) {
+  if (state.cancelBookingState.hasSuccess) {
+    context.router.pop();
+    context.read<CustomerAppointmentsCubit>().getAppointments();
+  }
+  if (state.cancelBookingState.hasError) {
+    // APPOINTMENT_STARTED, SAFETY_HOLD, ... mapped in one place.
+    AppHelper.showSnackBar(
+      context,
+      message: DomainError.from(
+        state.cancelBookingState.error,
+        fallback: 'Failed to cancel booking',
+      ).message,
+    );
+  }
+}
+
+void _confirmCancel(BuildContext context) {
+  AppHelper.showAppDialog<void>(
+    context,
+    OnConfirmDialog(
+      title: 'Cancel Appointment',
+      icon: const Icon(
+        Iconsax.warning_2,
+        size: 60,
+        color: Colors.orange,
+      ),
+      content:
+          "Are you sure you want to cancel this appointment? This can't be undone.",
+      onConfirmed: (_) {
+        context.read<UpdateCreateAppointmentCubit>().cancelAppointment();
+      },
+    ),
+  );
+}
+
+/// Reschedule mode: what the customer is doing.
+class RescheduleHeader extends StatelessWidget {
+  const RescheduleHeader({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const LifecycleNotice(
+      title: 'Choose a new date and time',
+      message: 'Your stylist will be asked to accept the new time. Until '
+          'then your booking stays at its current time.',
+      icon: Icons.event_repeat,
+      color: Colors.orange,
+    );
+  }
+}
+
+/// Reschedule mode: send the picked date/time, or keep the booking as is.
+class RescheduleControls extends StatelessWidget {
+  const RescheduleControls({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return BlocBuilder<AppointmentLifecycleCubit, AppointmentLifecycleState>(
+      builder: (context, lifecycleState) {
+        final cubit = context.read<UpdateCreateAppointmentCubit>();
+        final lifecycleCubit = context.read<AppointmentLifecycleCubit>();
+        final state = context.watch<UpdateCreateAppointmentCubit>().state;
+        final busy = lifecycleState.isBusyWith(AppointmentAction.reschedule);
+        final error =
+            lifecycleState.failedAction == AppointmentAction.reschedule
+                ? lifecycleState.error
+                : null;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (error != null)
+              LifecycleNotice(
+                key: const Key('reschedule-error'),
+                title: "Couldn't reschedule",
+                message: error.message,
+                icon: Icons.error_outline,
+                color: Colors.red,
+              ),
+            LifecycleActionButton(
+              key: const Key('action-send-reschedule'),
+              label: 'Send reschedule request',
+              busy: busy,
+              onPressed: state.canSendReschedule && !lifecycleCubit.isBusy
+                  ? () async {
+                      final booking = state.fetchAppointmentState.data;
+                      if (booking?.id == null) return;
+                      final ok = await lifecycleCubit.requestReschedule(
+                        booking!.id.toString(),
+                        date: state.selectedDate!,
+                        time: state.selectedTime!,
+                      );
+                      if (ok) cubit.endReschedule();
+                    }
+                  : null,
+            ),
+            LifecycleActionButton(
+              label: 'Keep current time',
+              outlined: true,
+              onPressed: busy ? null : cubit.endReschedule,
+            ),
+          ],
         );
       },
     );

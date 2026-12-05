@@ -2,12 +2,13 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:injectable/injectable.dart';
+import 'package:snip_fair/features/appointments/update_create_appointment/data/booking_attempt.dart';
 import 'package:snip_fair/core/domain/entities/geo_place.dart';
 import 'package:snip_fair/core/di/injector.dart';
 import 'package:snip_fair/core/utils/utils.dart';
-import 'package:dio_smart_retry/dio_smart_retry.dart';
 import 'package:snip_fair/core/network/api_result.dart';
 import 'package:snip_fair/core/network/http_service.dart';
+import 'package:snip_fair/core/network/session_expiry.dart';
 import 'package:snip_fair/core/domain/entities/bank/bank.dart';
 import 'package:snip_fair/core/domain/entities/user/user.dart';
 import 'package:snip_fair/core/domain/params/login_params.dart';
@@ -21,6 +22,9 @@ import 'package:snip_fair/core/domain/entities/work_list/work_list.dart';
 import 'package:snip_fair/core/data/models/remote/platform_settings.dart';
 import 'package:snip_fair/core/data/repositories/profile_repository.dart';
 import 'package:snip_fair/core/domain/entities/apointment/appointment.dart';
+import 'package:snip_fair/core/domain/entities/appointment_lifecycle/appointment_lifecycle.dart';
+import 'package:snip_fair/core/domain/entities/face_verification/face_verification.dart';
+import 'package:snip_fair/core/domain/entities/identity_verification/identity_verification.dart';
 import 'package:snip_fair/core/data/repositories/appointment_repository.dart';
 import 'package:snip_fair/core/domain/entities/dispute_list/dispute_list.dart';
 import 'package:snip_fair/core/domain/entities/stylist_list/stylist_list.dart';
@@ -94,7 +98,8 @@ class AuthPath {
   static const withdrawFunds = '/wallet/withdraw';
   static const withdrawalLookup = '/wallet/withdrawals/lookup';
 
-  /// Request header carrying a withdrawal attempt's idempotency key.
+  /// Request header carrying a withdrawal or booking attempt's idempotency
+  /// key.
   static const idempotencyKeyHeader = 'Idempotency-Key';
 
   /// Response header Laravel sets when it replays an already-accepted
@@ -134,6 +139,15 @@ class AuthPath {
 
   // Payment Requests
   static const paymentRequests = '/payment-requests';
+
+  // Identity verification
+  static const identityVerification = '/user/identity-verification';
+  static const identityVerificationSessions =
+      '/user/identity-verification/sessions';
+
+  // Face verification (liveness only)
+  static const faceVerification = '/user/face-verification';
+  static const faceVerificationSessions = '/user/face-verification/sessions';
 }
 
 @LazySingleton()
@@ -142,24 +156,15 @@ class SnipFairBackendRemoteSource extends BaseRemoteSource
         AuthenticationRepository,
         ProfileRepository,
         AppointmentRepository {
-  /// Helper method to get a Dio client with retry interceptor for GET requests
-  Dio _clientWithRetry({bool requireAuth = true, bool optionalAuth = false}) {
-    final client = getIt<HttpService>()
-        .client(requireAuth: requireAuth, optionalAuth: optionalAuth);
-    client.interceptors.add(
-      RetryInterceptor(
-        dio: client,
-        logPrint: print,
-        retries: 5,
-        retryDelays: const [
-          Duration(seconds: 1),
-          Duration(seconds: 2),
-          Duration(seconds: 3),
-        ],
-      ),
-    );
-    return client;
-  }
+  /// The shared client that retries GETs on transient failures (connection
+  /// errors, timeouts, 502/503/504) — see `shouldRetryRequest`.
+  Dio _clientWithRetry({bool requireAuth = true, bool optionalAuth = false}) =>
+      getIt<HttpService>()
+          .retryingClient(requireAuth: requireAuth, optionalAuth: optionalAuth);
+
+  /// Polled endpoints never retry: the next poll tick is the retry, and a
+  /// retrying poll could pile up behind a slow server.
+  Dio _pollingClient() => getIt<HttpService>().client();
 
   @override
   Future<ApiResult<SimpleResponse>> forgotPassowrd(String email) {
@@ -195,11 +200,23 @@ class SnipFairBackendRemoteSource extends BaseRemoteSource
   }
 
   @override
-  Future<ApiResult<SimpleResponse>> logout() {
+  Future<ApiResult<SimpleResponse>> logout({String? accessToken}) {
     return run(() async {
-      final client = getIt<HttpService>().client();
-      await client.post<Map<String, dynamic>>(
+      final client = getIt<HttpService>().client(
+        requireAuth: accessToken == null,
+      );
+      await client.post<dynamic>(
         AuthPath.logout,
+        options: Options(
+          headers: {
+            if (accessToken != null) 'Authorization': 'Bearer $accessToken',
+          },
+          sendTimeout: const Duration(seconds: 5),
+          receiveTimeout: const Duration(seconds: 5),
+          // A 401 here only confirms the token is already dead: never the
+          // "Session expired" handling.
+          extra: const {kSkipSessionExpiry: true},
+        ),
       );
       return ApiResult.success(data: SimpleResponse.fromJson({}));
     });
@@ -1163,8 +1180,11 @@ class SnipFairBackendRemoteSource extends BaseRemoteSource
     required String time,
     String? note,
     String? address,
+    String? idempotencyKey,
   }) {
     return run(() async {
+      // No retry interceptor: a resend is the booking cubit's decision, made
+      // with the same idempotency key.
       final client = getIt<HttpService>().client();
       final response = await client.post<Map<String, dynamic>>(
         '${AuthPath.customerAppointment}/book',
@@ -1176,6 +1196,12 @@ class SnipFairBackendRemoteSource extends BaseRemoteSource
           if (address != null) 'address': address,
           if (note != null) 'extra': note,
         },
+        options: Options(
+          headers: {
+            if (idempotencyKey != null)
+              AuthPath.idempotencyKeyHeader: idempotencyKey,
+          },
+        ),
       );
       return ApiResult.success(
         data: CustomerAppointment.fromJson(response.data!),
@@ -1190,8 +1216,11 @@ class SnipFairBackendRemoteSource extends BaseRemoteSource
     required String time,
     String? note,
     String? address,
+    String? idempotencyKey,
   }) {
     return run(() async {
+      // No retry interceptor: a resend is the booking cubit's decision, made
+      // with the same idempotency key.
       final client = getIt<HttpService>().client();
       final response = await client.post<Map<String, dynamic>>(
         '${AuthPath.customerAppointment}/book',
@@ -1203,9 +1232,32 @@ class SnipFairBackendRemoteSource extends BaseRemoteSource
           if (address != null) 'address': address,
           if (note != null) 'extra': note,
         },
+        options: Options(
+          headers: {
+            if (idempotencyKey != null)
+              AuthPath.idempotencyKeyHeader: idempotencyKey,
+          },
+        ),
       );
       return ApiResult.success(
         data: CheckoutPaymentData.fromJson(response.data!),
+      );
+    });
+  }
+
+  @override
+  Future<ApiResult<BookingAttemptStatus>> bookingAttemptStatus(
+    String idempotencyKey,
+  ) {
+    return run(() async {
+      // No retry interceptor: the booking cubit decides what happens next.
+      final client = getIt<HttpService>().client();
+      final response = await client.get<Map<String, dynamic>>(
+        '${AuthPath.customerAppointment}/book/attempts/'
+        '${Uri.encodeComponent(idempotencyKey)}',
+      );
+      return ApiResult.success(
+        data: BookingAttemptStatus.fromJson(response.data!),
       );
     });
   }
@@ -1280,7 +1332,7 @@ class SnipFairBackendRemoteSource extends BaseRemoteSource
   @override
   Future<ApiResult<int>> getConversationsUnreadCount() {
     return run(() async {
-      final client = _clientWithRetry();
+      final client = _pollingClient();
       final response = await client.get<Map<String, dynamic>>(
         AuthPath.conversationsUnreadCount,
       );
@@ -1290,11 +1342,15 @@ class SnipFairBackendRemoteSource extends BaseRemoteSource
   }
 
   @override
-  Future<ApiResult<ChatMessageList>> getChatMessages(String conversationId) {
+  Future<ApiResult<ChatMessageList>> getChatMessages(
+    String conversationId, {
+    int? afterId,
+  }) {
     return run(() async {
-      final client = _clientWithRetry();
+      final client = _pollingClient();
       final response = await client.get<Map<String, dynamic>>(
         '${AuthPath.conversations}/$conversationId/messages',
+        queryParameters: {if (afterId != null) 'after_id': afterId},
       );
       return ApiResult.success(
         data: ChatMessageList.fromJson(response.data!),
@@ -1696,6 +1752,34 @@ class SnipFairBackendRemoteSource extends BaseRemoteSource
   }
 
   @override
+  Future<ApiResult<int>> getUnreadNotificationsCount() {
+    return run(() async {
+      // Polled-style read: no retries (the next refresh is the retry).
+      final response = await _pollingClient().get<Object?>(
+        '${AuthPath.user}/notifications/unread-count',
+      );
+      final body = response.data;
+      final data = body is Map ? body['data'] : null;
+      final raw = data is Map ? data['unread_count'] : null;
+      final count = raw is num ? raw.toInt() : int.tryParse('$raw');
+      if (count == null || count < 0) {
+        throw StateError('Unread count missing from the response');
+      }
+      return ApiResult.success(data: count);
+    });
+  }
+
+  @override
+  Future<ApiResult<SimpleResponse>> markAllNotificationsAsRead() {
+    return run(() async {
+      await getIt<HttpService>().client().post<Object?>(
+            '${AuthPath.user}/notifications/read-all',
+          );
+      return ApiResult.success(data: SimpleResponse.fromJson({}));
+    });
+  }
+
+  @override
   Future<ApiResult<SimpleResponse>> markNotificationAsRead(
     String notificationId,
   ) async {
@@ -1854,8 +1938,6 @@ class SnipFairBackendRemoteSource extends BaseRemoteSource
       final response = await client.get<Map<String, dynamic>>(
         '${AuthPath.paymentRequests}/$id',
       );
-      // ignore: avoid_print
-      print('PaymentRequest response: ${response.data}');
       return ApiResult.success(
         data: PaymentRequest.fromJson(
           response.data!['data'] as Map<String, dynamic>,
@@ -1931,6 +2013,278 @@ class SnipFairBackendRemoteSource extends BaseRemoteSource
         data: PaymentRequest.fromJson(
           response.data!['data'] as Map<String, dynamic>,
         ),
+      );
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Appointment lifecycle v2 (SAFETY_ARCHITECTURE.md §4). Responses that
+  // carry an AppointmentResource are `{data: {...}}`; a bare object is read
+  // too. Nothing here logs a code or a response body.
+  // ---------------------------------------------------------------------------
+
+  /// The appointment object of a `{data: AppointmentResource}` response (or
+  /// a bare one); null when the body has none.
+  static Map<String, dynamic>? appointmentPayload(Object? body) {
+    if (body is! Map<String, dynamic>) return null;
+    final data = body['data'];
+    if (data is Map<String, dynamic> && data.containsKey('id')) return data;
+    return body.containsKey('id') ? body : null;
+  }
+
+  static CustomerAppointment? _customerAppointmentOrNull(Object? body) {
+    final json = appointmentPayload(body);
+    return json == null ? null : CustomerAppointment.fromJson(json);
+  }
+
+  static StylistAppointment? _stylistAppointmentOrNull(Object? body) {
+    final json = appointmentPayload(body);
+    return json == null ? null : StylistAppointment.fromJson(json);
+  }
+
+  @override
+  Future<ApiResult<MeetupCode>> issueMeetupCode(String appointmentId) {
+    return run(() async {
+      final client = getIt<HttpService>().client();
+      final response = await client.post<Map<String, dynamic>>(
+        '${AuthPath.customerAppointment}/$appointmentId/meetup-code',
+      );
+      final code = MeetupCode.tryParse(response.data);
+      if (code == null) {
+        throw const FormatException('meet-up code response without a code');
+      }
+      return ApiResult.success(data: code);
+    });
+  }
+
+  @override
+  Future<ApiResult<CustomerAppointment?>> confirmMeetup(String appointmentId) {
+    return run(() async {
+      final client = getIt<HttpService>().client();
+      final response = await client.post<Map<String, dynamic>>(
+        '${AuthPath.customerAppointment}/$appointmentId/meetup/confirm',
+      );
+      return ApiResult.success(
+        data: _customerAppointmentOrNull(response.data),
+      );
+    });
+  }
+
+  @override
+  Future<ApiResult<CustomerAppointment?>> confirmCompletion(
+    String appointmentId,
+  ) {
+    return run(() async {
+      final client = getIt<HttpService>().client();
+      final response = await client.post<Map<String, dynamic>>(
+        '${AuthPath.customerAppointment}/$appointmentId/completion/confirm',
+      );
+      return ApiResult.success(
+        data: _customerAppointmentOrNull(response.data),
+      );
+    });
+  }
+
+  @override
+  Future<ApiResult<IssueReportResult>> reportCompletionIssue(
+    String appointmentId, {
+    required String type,
+    required String description,
+  }) {
+    return run(() async {
+      final client = getIt<HttpService>().client();
+      final response = await client.post<Map<String, dynamic>>(
+        '${AuthPath.customerAppointment}/$appointmentId/completion/report-issue',
+        data: {'type': type, 'description': description},
+      );
+      return ApiResult.success(
+        data: IssueReportResult.fromJson(response.data),
+      );
+    });
+  }
+
+  @override
+  Future<ApiResult<SimpleResponse>> requestReschedule(
+    String appointmentId, {
+    required String newDate,
+    required String newTime,
+  }) {
+    return run(() async {
+      final client = getIt<HttpService>().client();
+      await client.patch<Map<String, dynamic>>(
+        '${AuthPath.customerAppointment}/$appointmentId',
+        data: {
+          'verdict': 'reschedule',
+          'new_date': newDate,
+          'new_time': newTime,
+        },
+      );
+      return ApiResult.success(data: SimpleResponse.fromJson({}));
+    });
+  }
+
+  @override
+  Future<ApiResult<StylistAppointment?>> verifyMeetupCode(
+    String appointmentId, {
+    required String code,
+  }) {
+    return run(() async {
+      final client = getIt<HttpService>().client();
+      final response = await client.post<Map<String, dynamic>>(
+        '${AuthPath.stylistAppointment}/$appointmentId/meetup/verify',
+        data: {'code': code},
+      );
+      return ApiResult.success(
+        data: _stylistAppointmentOrNull(response.data),
+      );
+    });
+  }
+
+  @override
+  Future<ApiResult<StylistAppointment?>> requestCompletion(
+    String appointmentId,
+  ) {
+    return run(() async {
+      final client = getIt<HttpService>().client();
+      final response = await client.post<Map<String, dynamic>>(
+        '${AuthPath.stylistAppointment}/$appointmentId/completion/request',
+      );
+      return ApiResult.success(
+        data: _stylistAppointmentOrNull(response.data),
+      );
+    });
+  }
+
+  @override
+  Future<ApiResult<StylistAppointment?>> respondReschedule(
+    String appointmentId, {
+    required bool accept,
+  }) {
+    return run(() async {
+      final client = getIt<HttpService>().client();
+      final response = await client.post<Map<String, dynamic>>(
+        '${AuthPath.stylistAppointment}/$appointmentId/reschedule/respond',
+        data: {'decision': accept ? 'accept' : 'decline'},
+      );
+      return ApiResult.success(
+        data: _stylistAppointmentOrNull(response.data),
+      );
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Identity verification (SAFETY_ARCHITECTURE.md §4)
+  // ---------------------------------------------------------------------------
+
+  @override
+  Future<ApiResult<IdentityVerificationStatus>> getIdentityVerification() {
+    return run(() async {
+      final client = _clientWithRetry();
+      final response = await client.get<Map<String, dynamic>>(
+        AuthPath.identityVerification,
+      );
+      return ApiResult.success(
+        data: IdentityVerificationStatus.fromJson(response.data),
+      );
+    });
+  }
+
+  @override
+  Future<ApiResult<IdentityVerificationSession>> startIdentityVerification({
+    required String consentVersion,
+  }) {
+    return run(() async {
+      final client = getIt<HttpService>().client();
+      final response = await client.post<Map<String, dynamic>>(
+        AuthPath.identityVerificationSessions,
+        data: {'consent': true, 'consent_version': consentVersion},
+      );
+      return ApiResult.success(
+        data: IdentityVerificationSession.fromJson(response.data),
+      );
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Face verification: liveness only (Laravel docs/FACE_VERIFICATION.md)
+  // ---------------------------------------------------------------------------
+
+  @override
+  Future<ApiResult<FaceVerificationStatus>> getFaceVerification() {
+    return run(() async {
+      final client = _clientWithRetry();
+      final response = await client.get<Map<String, dynamic>>(
+        AuthPath.faceVerification,
+      );
+      return ApiResult.success(
+        data: FaceVerificationStatus.fromJson(response.data),
+      );
+    });
+  }
+
+  @override
+  Future<ApiResult<FaceVerificationSession>> startFaceVerification({
+    required String consentVersion,
+  }) {
+    return run(() async {
+      final client = getIt<HttpService>().client();
+      final response = await client.post<Map<String, dynamic>>(
+        AuthPath.faceVerificationSessions,
+        data: {'consent': true, 'consent_version': consentVersion},
+      );
+      return ApiResult.success(
+        data: FaceVerificationSession.fromJson(response.data),
+      );
+    });
+  }
+
+  @override
+  Future<ApiResult<FaceVerificationResult>> completeFaceVerification({
+    required String reference,
+    String? signedResult,
+  }) {
+    return run(() async {
+      final client = getIt<HttpService>().client();
+      // The backend decides: it verifies [signedResult] (Veris) with the
+      // provider server-side. Never logged (RedactingLogInterceptor).
+      final response = await client.post<Map<String, dynamic>>(
+        '${AuthPath.faceVerificationSessions}/'
+        '${Uri.encodeComponent(reference)}/complete',
+        data: signedResult == null ? null : {'signed_result': signedResult},
+      );
+      return ApiResult.success(
+        data: FaceVerificationResult.fromJson(response.data),
+      );
+    });
+  }
+
+  @override
+  Future<ApiResult<FaceVerificationResult>> cancelFaceVerification({
+    required String reference,
+    String? reason,
+  }) {
+    return run(() async {
+      final client = getIt<HttpService>().client();
+      final response = await client.post<Map<String, dynamic>>(
+        '${AuthPath.faceVerificationSessions}/'
+        '${Uri.encodeComponent(reference)}/cancel',
+        data: reason == null ? null : {'reason': reason},
+      );
+      return ApiResult.success(
+        data: FaceVerificationResult.fromJson(response.data),
+      );
+    });
+  }
+
+  @override
+  Future<ApiResult<FaceVerificationStatus>> withdrawFaceVerification() {
+    return run(() async {
+      final client = getIt<HttpService>().client();
+      final response = await client.delete<Map<String, dynamic>>(
+        AuthPath.faceVerification,
+      );
+      return ApiResult.success(
+        data: FaceVerificationStatus.fromJson(response.data),
       );
     });
   }

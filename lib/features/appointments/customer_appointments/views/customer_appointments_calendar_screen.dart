@@ -29,6 +29,22 @@ class _CustomerAppointmentsCalendarScreenState extends State<CustomerAppointment
   final GlobalKey<WeekViewState> _weekViewKey = GlobalKey<WeekViewState>();
   final GlobalKey<DayViewState> _dayViewKey = GlobalKey<DayViewState>();
   CalendarViewType _currentView = CalendarViewType.month;
+  late final CustomerAppointmentsCubit _cubit;
+
+  @override
+  void initState() {
+    super.initState();
+    // While this screen is open, appointment changes (push, realtime,
+    // resume) refresh the calendar as well as the list.
+    _cubit = context.read<CustomerAppointmentsCubit>()..calendarShown();
+  }
+
+  @override
+  void dispose() {
+    _cubit.calendarHidden();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
 /// Verbose HTTP logger that never prints credentials or full payloads.
 ///
@@ -39,16 +40,35 @@ class RedactingLogInterceptor extends Interceptor {
   };
 
   /// Field names (JSON keys, query parameters) treated as sensitive.
+  ///
+  /// Covers credentials (`token`, `access_token`, `id_token`, `session_code`
+  /// …), one-time codes (`code` and every `*_code`, e.g. meet-up and
+  /// completion codes), personal contact data (`email`, `phone`) and
+  /// location (`latitude`, `longitude`, `lat`, `lng`), and `url` / `*_url`
+  /// (a share link's `url` carries its secret token).
   static final _sensitiveField = RegExp(
     'pass(word)?|token|secret|authori[sz]ation|cookie|session|'
     r'idempotency|otp|pin$|cvv|cvc|card|account_?number|'
-    'signature|api_?key',
+    // `auth`: a Pusher channel-auth answer (`<app key>:<signature>`).
+    r'signature|api_?key|^auth$|'
+    // Face verification (Veris): `sdk_key` (license key), `nonce` /
+    // `init_nonce`, `signed_result`.
+    r'(^|_)key$|license|nonce|signed|'
+    r'(^|_)code$|email|phone|latitude|longitude|^lat$|^lng$|^lon$|'
+    r'(^|_)url$',
     caseSensitive: false,
   );
 
-  static void _defaultPrint(Object object) =>
-      // ignore: avoid_print
-      print(object);
+  /// Path segments that are secrets: the share-link token in
+  /// `/public/appointment-shares/{token}` and `/s/{token}`.
+  static final _secretPathSegment =
+      RegExp('(/(?:public/appointment-shares|s)/)[^/?#]+');
+
+  /// Console output in debug builds only.
+  static void _defaultPrint(Object object) {
+    // ignore: avoid_print
+    if (kDebugMode) print(object);
+  }
 
   static bool isSensitiveHeader(String name) =>
       sensitiveHeaders.contains(name.toLowerCase());
@@ -107,7 +127,12 @@ class RedactingLogInterceptor extends Interceptor {
   static String _headerValue(Object? value) =>
       value is List ? value.join(', ') : '$value';
 
-  String _redactUri(Uri uri) {
+  String _redactUri(Uri original) {
+    final path = original.path.replaceAllMapped(
+      _secretPathSegment,
+      (m) => '${m[1]}$redacted',
+    );
+    final uri = path == original.path ? original : original.replace(path: path);
     if (uri.queryParametersAll.isEmpty) return uri.toString();
     return uri.replace(
       queryParameters: {

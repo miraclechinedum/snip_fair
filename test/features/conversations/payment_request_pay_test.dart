@@ -11,6 +11,7 @@ import 'package:snip_fair/core/domain/entities/payment_request/payment_request.d
 import 'package:snip_fair/core/domain/entities/payment_request/payment_request_pay_result.dart';
 import 'package:snip_fair/core/errors/exception/remote_exception.dart';
 import 'package:snip_fair/core/network/api_result.dart';
+import 'package:snip_fair/core/services/app_refresh_bus.dart';
 import 'package:snip_fair/core/services/peach_deposit_reconciler.dart';
 import 'package:snip_fair/features/conversations/cubit/conversations_cubit.dart';
 import 'package:snip_fair/features/conversations/data/payment_request_attempt_store.dart';
@@ -953,5 +954,49 @@ void main() {
         expect(topUpCalls(), 1);
       });
     }
+  });
+
+  group('wallet refresh', () {
+    test('a paid request refreshes wallet and earnings once', () async {
+      final bus = AppRefreshBus();
+      final published = <RefreshTopic>[];
+      final sub = bus.stream.listen(published.add);
+      await cubit.close();
+      cubit = ConversationsCubit(repo, attemptStore: store, refreshBus: bus);
+      stubTopUpOk();
+      stubStatuses([ApiResult.success(data: _status('successful'))]);
+      stubPay([_paid()]);
+
+      await payByCardThenX();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(progress().phase, PaymentRequestPaymentPhase.successful);
+      expect(
+        published.where((t) => t == const RefreshTopic.wallet()),
+        hasLength(1),
+        reason: 'the server balance is refetched once, never applied locally',
+      );
+      expect(published, contains(const RefreshTopic.earnings()));
+      await sub.cancel();
+      await bus.dispose();
+    });
+
+    test('a failed card payment refreshes nothing', () async {
+      final bus = AppRefreshBus();
+      final published = <RefreshTopic>[];
+      final sub = bus.stream.listen(published.add);
+      await cubit.close();
+      cubit = ConversationsCubit(repo, attemptStore: store, refreshBus: bus);
+      stubTopUpOk();
+      stubStatuses([ApiResult.success(data: _status('failed'))]);
+
+      await payByCardThenX();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(published, isEmpty);
+      verifyNever(() => repo.payPaymentRequest(_kId));
+      await sub.cancel();
+      await bus.dispose();
+    });
   });
 }

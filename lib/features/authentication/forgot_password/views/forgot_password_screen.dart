@@ -71,7 +71,9 @@ class ForgotPasswordScreen extends BaseStatelessPage<ForgotPasswordCubit>
                       if (state.result.hasSuccess) {
                         AppHelper.showSnackBar(
                           context,
-                          message: 'An email has been sent to you with further instructions',
+                          // Neutral: the server answers the same for every
+                          // address, so this never says the account exists.
+                          message: ForgotPasswordCubit.sentMessage,
                         );
                       }
                     },
