@@ -1918,10 +1918,10 @@ packages:
     dependency: "direct main"
     description:
       name: veris_capture
-      sha256: "0e10ba864ed28009d370dca5ac0df98b304342304398e74d2eb4c67fc30eee41"
+      sha256: fc34d5139b331aea10c2677b355bd364a64a01e04cc3d78ac8ce0722a9665e60
       url: "https://pub.dev"
     source: hosted
-    version: "1.3.0"
+    version: "1.4.0"
   very_good_analysis:
     dependency: "direct dev"
     description:

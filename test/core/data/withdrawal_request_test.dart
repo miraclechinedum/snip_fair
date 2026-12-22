@@ -435,6 +435,7 @@ void main() {
       expect(
         {
           for (final s in [
+            'awaiting_approval',
             'pending',
             'processing',
             'paid',
@@ -446,6 +447,7 @@ void main() {
             s: WithdrawalRecordStatus.parse(s),
         },
         {
+          'awaiting_approval': WithdrawalRecordStatus.awaitingApproval,
           'pending': WithdrawalRecordStatus.pending,
           'processing': WithdrawalRecordStatus.processing,
           'paid': WithdrawalRecordStatus.paid,

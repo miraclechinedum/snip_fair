@@ -116,7 +116,7 @@ void main() {
         // Heading, message and button are all there.
         expect(heading, findsOneWidget);
         expect(find.textContaining('R1,250.50'), findsOneWidget);
-        expect(find.textContaining('has not completed yet'), findsOneWidget);
+        expect(find.textContaining('it has not been paid yet'), findsOneWidget);
         expect(find.text('Continue'), findsOneWidget);
       });
     }

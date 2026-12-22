@@ -56,10 +56,15 @@ class CustomButton extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 5),
               child: icon ?? const SizedBox(),
             ),
-          AppText(
-            text: title,
-            fontWeight: FontWeight.w600,
-            color: textColor,
+          // Shrinks (and wraps) only when the button is narrower than its
+          // label; otherwise the layout is unchanged.
+          Flexible(
+            child: AppText(
+              text: title,
+              fontWeight: FontWeight.w600,
+              color: textColor,
+              textAlign: TextAlign.center,
+            ),
           ),
           if (iconIsTrailing && icon != null)
             Padding(

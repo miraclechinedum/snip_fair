@@ -4,7 +4,11 @@ import 'package:equatable/equatable.dart';
 /// (`WithdrawalPayoutLedger::CLIENT_STATUSES`). Internal payout states and
 /// Peach details are never sent.
 enum WithdrawalRecordStatus {
-  /// Recorded, not yet with the payout provider.
+  /// Recorded and held from the balance; waiting for Snipfair to review and
+  /// approve it. Nothing has been sent to the payout provider yet.
+  awaitingApproval,
+
+  /// Approved by Snipfair, not yet with the payout provider.
   pending,
 
   /// With the payout provider; not final.
@@ -27,6 +31,7 @@ enum WithdrawalRecordStatus {
   closed;
 
   static WithdrawalRecordStatus? parse(Object? value) => switch (value) {
+        'awaiting_approval' => awaitingApproval,
         'pending' => pending,
         'processing' => processing,
         'paid' => paid,

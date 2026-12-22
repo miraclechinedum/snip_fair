@@ -8,6 +8,7 @@ import 'package:snip_fair/core/domain/entities/face_verification/face_verificati
 import 'package:snip_fair/core/errors/domain_error.dart';
 import 'package:snip_fair/core/network/api_result.dart';
 import 'package:snip_fair/core/utils/base/process_state.dart';
+import 'package:snip_fair/features/account/face_verification/face_capture_diagnostics.dart';
 import 'package:snip_fair/features/account/face_verification/liveness_launcher.dart';
 
 part 'face_verification_state.dart';
@@ -28,13 +29,19 @@ class FaceVerificationCubit extends Cubit<FaceVerificationState> {
   FaceVerificationCubit(
     this._repository, {
     LivenessLauncher launcher = appLivenessLauncher,
+    FaceDeviceProbe probe = const PlatformFaceDeviceProbe(),
     this.captureTimeout = const Duration(minutes: 3),
     this.showReasonCodes = kDebugMode,
   })  : _launcher = launcher,
+        _probe = probe,
         super(const FaceVerificationState());
 
   final ProfileRepository _repository;
   final LivenessLauncher _launcher;
+  final FaceDeviceProbe _probe;
+
+  /// Provider session timeouts in a row (reset by any other outcome).
+  int _consecutiveTimeouts = 0;
   final Duration captureTimeout;
 
   /// Appends the server's reason code to a "not passed" message (debug
@@ -59,7 +66,41 @@ class FaceVerificationCubit extends Cubit<FaceVerificationState> {
       'Snipfair needs camera access for the face check. Allow camera access '
       'in your phone settings, then try again.';
   static const timeoutMessage =
-      'The face check took too long. Please try again.';
+      "The face check stopped because it couldn't see your face clearly in "
+      'time. Hold your phone upright at eye level, keep your face inside '
+      'the oval in good light, then try again.';
+
+  /// Added after repeated timeouts on iPhone: an iOS camera-orientation
+  /// problem in the provider's SDK is being investigated with Veris.
+  static const iosKnownIssueNote =
+      ' If this keeps happening on your iPhone, it may be a known camera '
+      'problem we are fixing with our verification provider. Please try '
+      'again later.';
+  static const cameraUnavailableMessage =
+      "The front camera couldn't be opened. Close any other app that may be "
+      'using the camera, then try again.';
+
+  /// What to change after the provider's camera could not get a usable view
+  /// of the face (its detector's reason; see [FaceGuidance]).
+  static String guidanceMessage(FaceGuidance? guidance) => switch (guidance) {
+        FaceGuidance.noFace => "We couldn't see your face. Hold your phone "
+            'upright at eye level and position your face inside the oval.',
+        FaceGuidance.multipleFaces => 'Only one person should be visible. '
+            "Make sure you're alone in the frame, then try again.",
+        FaceGuidance.tooClose => 'You were too close to the camera. Move your '
+            'phone slightly farther away, then try again.',
+        FaceGuidance.tooFar => 'You were too far from the camera. Move your '
+            'phone a little closer so your face fills the oval.',
+        FaceGuidance.poorLighting => 'It was too dark to see your face '
+            'clearly. Move to a brighter area, facing the light, then try '
+            'again.',
+        FaceGuidance.motion => 'The camera moved too much. Hold your phone '
+            'steady with both hands and keep still when asked.',
+        FaceGuidance.occluded => 'Something covered part of your face. Remove '
+            'sunglasses, masks or hats and keep hair away from your face.',
+        FaceGuidance.unclearImage || null => "The picture wasn't clear "
+            'enough. Wipe the camera lens and try again in good, even light.',
+      };
   static const networkMessage =
       "We couldn't reach the verification service. Check your connection and "
       'try again.';
@@ -116,7 +157,53 @@ class FaceVerificationCubit extends Cubit<FaceVerificationState> {
       return;
     }
 
-    emit(state.copyWith(phase: FaceFlowPhase.starting, clearMessage: true));
+    emit(
+      state.copyWith(
+        phase: FaceFlowPhase.starting,
+        clearMessage: true,
+        clearDiagnostics: true,
+      ),
+    );
+    final startedAt = DateTime.now();
+    final total = Stopwatch()..start();
+    final deviceFacts = _probe.facts();
+    final camera = await _probe.cameraAuthorization();
+    if (isClosed) return;
+    FaceCaptureDiagnostics diagnostics({
+      required String outcome,
+      FaceVerificationSession? session,
+      LivenessRunResult? run,
+      bool watchdog = false,
+      String? verdict,
+      String? reason,
+    }) =>
+        FaceCaptureDiagnostics(
+          startedAt: startedAt,
+          device: _lastFacts,
+          cameraAuthorization: camera,
+          environment: session?.environment,
+          run: run?.diagnostics,
+          outcome: outcome,
+          guidance: run?.guidance?.name,
+          totalDuration: total.elapsed,
+          appWatchdogFired: watchdog,
+          backendVerdict: verdict,
+          backendReason: reason,
+          consecutiveTimeouts: _consecutiveTimeouts,
+        );
+
+    // iOS already refused the camera: no provider session is opened (it
+    // could never capture) and this is not a failed face check.
+    if (camera.blocksCapture) {
+      _lastFacts = await deviceFacts;
+      _finish(
+        FaceFlowMessageKind.cameraPermission,
+        cameraPermissionMessage,
+        diagnostics: diagnostics(outcome: 'camera_blocked'),
+      );
+      return;
+    }
+
     final started =
         await _repository.startFaceVerification(consentVersion: version);
     if (isClosed) return;
@@ -129,7 +216,12 @@ class FaceVerificationCubit extends Cubit<FaceVerificationState> {
           error,
           fallback: "We couldn't start the face check. Please try again.",
         );
-        _finish(FaceFlowMessageKind.error, mapped.message);
+        _lastFacts = await deviceFacts;
+        _finish(
+          FaceFlowMessageKind.error,
+          mapped.message,
+          diagnostics: diagnostics(outcome: 'session_not_started'),
+        );
         await load(silent: true);
         return;
     }
@@ -139,15 +231,30 @@ class FaceVerificationCubit extends Cubit<FaceVerificationState> {
     }
 
     emit(state.copyWith(phase: FaceFlowPhase.capturing));
-    final run = await _capture(session);
+    final (run, watchdog) = await _capture(session);
+    if (isClosed) return;
+    _lastFacts = await deviceFacts;
     if (isClosed) return;
     final outcome = run.outcome;
+    _consecutiveTimeouts =
+        outcome == LivenessOutcome.timeout ? _consecutiveTimeouts + 1 : 0;
+    FaceCaptureDiagnostics ended({String? verdict, String? reason}) =>
+        diagnostics(
+          outcome: outcome.name,
+          session: session,
+          run: run,
+          watchdog: watchdog,
+          verdict: verdict,
+          reason: reason,
+        );
 
     if (outcome != LivenessOutcome.completed) {
       // No result to verify: close the session now (its nonce can then never
       // be used). Best effort: the backend also closes abandoned sessions on
-      // its own schedule. A failed capture is recorded as such; it can only
-      // ever fail the check.
+      // its own schedule. Only a liveness verdict from the provider is
+      // recorded as `liveness_not_passed`; positioning, camera, permission
+      // and timeout outcomes are not evidence about liveness and close the
+      // session without that reason. Either way the attempt can only fail.
       await _repository.cancelFaceVerification(
         reference: session.reference,
         reason:
@@ -156,31 +263,51 @@ class FaceVerificationCubit extends Cubit<FaceVerificationState> {
       if (isClosed) return;
     }
 
+    void finishWith(FaceFlowMessageKind kind, String text) =>
+        _finish(kind, text, diagnostics: ended());
     switch (outcome) {
       case LivenessOutcome.completed:
         // Whatever the SDK said, the backend decides (it verifies the signed
         // result with the provider).
-        await _complete(session.reference, run.signedResult);
+        await _complete(session.reference, run.signedResult, ended);
       case LivenessOutcome.failed:
-        _finish(FaceFlowMessageKind.notPassed, notPassedMessage);
+        finishWith(FaceFlowMessageKind.notPassed, notPassedMessage);
+      case LivenessOutcome.captureIncomplete:
+        finishWith(
+          FaceFlowMessageKind.positioning,
+          guidanceMessage(run.guidance),
+        );
+      case LivenessOutcome.cameraUnavailable:
+        finishWith(
+          FaceFlowMessageKind.cameraUnavailable,
+          cameraUnavailableMessage,
+        );
       case LivenessOutcome.providerUnavailable:
-        _finish(FaceFlowMessageKind.error, providerUnavailableMessage);
+        finishWith(FaceFlowMessageKind.error, providerUnavailableMessage);
       case LivenessOutcome.canceled:
-        _finish(FaceFlowMessageKind.canceled, canceledMessage);
+        finishWith(FaceFlowMessageKind.canceled, canceledMessage);
       case LivenessOutcome.cameraPermissionDenied:
-        _finish(FaceFlowMessageKind.cameraPermission, cameraPermissionMessage);
+        finishWith(
+          FaceFlowMessageKind.cameraPermission,
+          cameraPermissionMessage,
+        );
       case LivenessOutcome.timeout:
-        _finish(FaceFlowMessageKind.timeout, timeoutMessage);
+        finishWith(
+          FaceFlowMessageKind.timeout,
+          _consecutiveTimeouts >= 2 && _lastFacts.platform == 'ios'
+              ? '$timeoutMessage$iosKnownIssueNote'
+              : timeoutMessage,
+        );
       case LivenessOutcome.networkError:
-        _finish(FaceFlowMessageKind.error, networkMessage);
+        finishWith(FaceFlowMessageKind.error, networkMessage);
       case LivenessOutcome.setupNeedsConnection:
-        _finish(FaceFlowMessageKind.error, setupNeedsConnectionMessage);
+        finishWith(FaceFlowMessageKind.error, setupNeedsConnectionMessage);
       case LivenessOutcome.unsupportedDevice:
-        _finish(FaceFlowMessageKind.unsupported, unsupportedDeviceMessage);
+        finishWith(FaceFlowMessageKind.unsupported, unsupportedDeviceMessage);
       case LivenessOutcome.notSupported:
-        _finish(FaceFlowMessageKind.unsupported, notSupportedMessage);
+        finishWith(FaceFlowMessageKind.unsupported, notSupportedMessage);
       case LivenessOutcome.error:
-        _finish(FaceFlowMessageKind.error, resultUnknownMessage);
+        finishWith(FaceFlowMessageKind.error, resultUnknownMessage);
     }
     await load(silent: true);
   }
@@ -220,18 +347,31 @@ class FaceVerificationCubit extends Cubit<FaceVerificationState> {
     }
   }
 
-  Future<LivenessRunResult> _capture(FaceVerificationSession session) async {
+  /// The run, and whether the app's own watchdog had to stop it.
+  Future<(LivenessRunResult, bool)> _capture(
+    FaceVerificationSession session,
+  ) async {
     try {
-      return await _launcher.run(session).timeout(captureTimeout);
+      return (await _launcher.run(session).timeout(captureTimeout), false);
     } on TimeoutException {
       unawaited(_launcher.cancel());
-      return const LivenessRunResult(LivenessOutcome.timeout);
+      return (const LivenessRunResult(LivenessOutcome.timeout), true);
     } catch (_) {
-      return const LivenessRunResult(LivenessOutcome.error);
+      return (const LivenessRunResult(LivenessOutcome.error), false);
     }
   }
 
-  Future<void> _complete(String reference, String? signedResult) async {
+  /// Device facts of the current attempt (read in parallel with the start).
+  FaceDeviceFacts _lastFacts = const FaceDeviceFacts();
+
+  /// Opens this app's page in the phone's Settings (camera permission).
+  Future<bool> openSettings() => _probe.openSettings();
+
+  Future<void> _complete(
+    String reference,
+    String? signedResult,
+    FaceCaptureDiagnostics Function({String? verdict, String? reason}) ended,
+  ) async {
     emit(state.copyWith(phase: FaceFlowPhase.checking));
     final result = await _repository.completeFaceVerification(
       reference: reference,
@@ -241,7 +381,11 @@ class FaceVerificationCubit extends Cubit<FaceVerificationState> {
     switch (result) {
       case Success(:final data):
         if (data.verified) {
-          _finish(FaceFlowMessageKind.verified, verifiedMessage);
+          _finish(
+            FaceFlowMessageKind.verified,
+            verifiedMessage,
+            diagnostics: ended(verdict: 'verified'),
+          );
         } else {
           final reasonText = faceReasonText(data.reason);
           final text = reasonText == null
@@ -258,22 +402,33 @@ class FaceVerificationCubit extends Cubit<FaceVerificationState> {
             showReasonCodes && data.reason != null
                 ? '$text (test detail: ${data.reason})'
                 : text,
+            diagnostics: ended(verdict: 'not_verified', reason: data.reason),
           );
         }
       case Failure(:final error):
         _finish(
           FaceFlowMessageKind.error,
           DomainError.from(error, fallback: resultUnknownMessage).message,
+          diagnostics: ended(verdict: 'error'),
         );
     }
   }
 
-  void _finish(FaceFlowMessageKind kind, String text) {
+  void _finish(
+    FaceFlowMessageKind kind,
+    String text, {
+    FaceCaptureDiagnostics? diagnostics,
+  }) {
     if (isClosed) return;
+    if (kDebugMode && diagnostics != null) {
+      // Debug builds only; contains no nonce, token, key, result or image.
+      debugPrint('[FACE] ${diagnostics.toJson()}');
+    }
     emit(
       state.copyWith(
         phase: FaceFlowPhase.idle,
         message: FaceFlowMessage(kind, text),
+        diagnostics: diagnostics,
       ),
     );
   }

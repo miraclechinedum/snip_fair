@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:injectable/injectable.dart';
+import 'package:snip_fair/core/domain/entities/customer_reviews/customer_reviews.dart';
 import 'package:snip_fair/features/appointments/update_create_appointment/data/booking_attempt.dart';
 import 'package:snip_fair/core/domain/entities/geo_place.dart';
 import 'package:snip_fair/core/di/injector.dart';
@@ -83,6 +84,13 @@ class AuthPath {
   static const portfolio = '/customer/portfolio';
   static const toggleLike = '/like/toggle';
   static const customerAppointment = '/customer/appointment';
+
+  /// Two-way reviews: the customer's own collections, kept apart.
+  static const customerReviewsReceived = '/customer/reviews/received';
+  static const customerReviewsWritten = '/customer/reviews/written';
+
+  /// Reviews customers wrote about the signed-in stylist (published only).
+  static const stylistReviewsReceived = '/stylist/reviews/received';
   static const customerPreferences = '/customer/preferences';
   static const customerBilling = '/customer/billing';
   static const customerNotificationSettings = '/customer/notification/settings';
@@ -129,6 +137,9 @@ class AuthPath {
   static const banks = '/banks'; //GET with Query Params,
   static const stats = '/stylist/stats'; //GET with Query Params,
   static const availability = '/stylist/appointment/availability';
+
+  /// POST: genuine foreground use, for the 30-day inactivity rule.
+  static const stylistActivity = '/stylist/activity';
   static const stylistAppointment = '/stylist/appointment';
   static const earnings = '/stylist/earnings';
   static const stylistEscrow = '/stylist/earnings/escrow';
@@ -873,6 +884,15 @@ class SnipFairBackendRemoteSource extends BaseRemoteSource
   }
 
   @override
+  Future<ApiResult<SimpleResponse>> reportStylistActivity() {
+    return run(() async {
+      final client = getIt<HttpService>().client();
+      await client.post<dynamic>(AuthPath.stylistActivity);
+      return ApiResult.success(data: SimpleResponse.fromJson({}));
+    });
+  }
+
+  @override
   Future<ApiResult<SimpleResponse>> updateAvailability({
     bool? isAvailable,
     List<ScheduleParams>? schedules,
@@ -1438,6 +1458,129 @@ class SnipFairBackendRemoteSource extends BaseRemoteSource
   }
 
   @override
+  Future<ApiResult<StylistCustomerProfile>> getStylistCustomerProfile(
+    String appointmentId, {
+    int page = 1,
+  }) {
+    return run(() async {
+      final client = _clientWithRetry();
+      final response = await client.get<Map<String, dynamic>>(
+        '${AuthPath.stylistAppointment}/$appointmentId/customer-profile',
+        queryParameters: {'page': page},
+      );
+      final profile = StylistCustomerProfile.tryParse(response.data);
+      if (profile == null) {
+        throw const FormatException('Unexpected customer profile response');
+      }
+      return ApiResult.success(data: profile);
+    });
+  }
+
+  @override
+  Future<ApiResult<SimpleResponse>> reviewCustomerAsStylist(
+    String appointmentId,
+    StylistCustomerReviewInput input,
+  ) {
+    return run(() async {
+      final client = getIt<HttpService>().client();
+      await client.post<Map<String, dynamic>>(
+        '${AuthPath.stylistAppointment}/$appointmentId/customer-review',
+        data: input.toJson(),
+      );
+      return ApiResult.success(data: SimpleResponse.fromJson({}));
+    });
+  }
+
+  @override
+  Future<ApiResult<ReceivedCustomerReviews>> getMyReceivedReviews({
+    int page = 1,
+  }) {
+    return run(() async {
+      final client = _clientWithRetry();
+      final response = await client.get<Map<String, dynamic>>(
+        AuthPath.customerReviewsReceived,
+        queryParameters: {'page': page},
+      );
+      return ApiResult.success(
+        data: ReceivedCustomerReviews.fromJson(response.data),
+      );
+    });
+  }
+
+  @override
+  Future<ApiResult<WrittenStylistReviewPage>> getMyWrittenReviews({
+    int page = 1,
+  }) {
+    return run(() async {
+      final client = _clientWithRetry();
+      final response = await client.get<Map<String, dynamic>>(
+        AuthPath.customerReviewsWritten,
+        queryParameters: {'page': page},
+      );
+      return ApiResult.success(
+        data: WrittenStylistReviewPage.fromJson(response.data),
+      );
+    });
+  }
+
+  @override
+  Future<ApiResult<SimpleResponse>> reportReceivedReview(
+    int reviewId, {
+    required String reason,
+    String? details,
+  }) {
+    return run(() async {
+      final client = getIt<HttpService>().client();
+      await client.post<Map<String, dynamic>>(
+        '${AuthPath.customerReviewsReceived}/$reviewId/report',
+        data: {
+          'reason': reason,
+          if (details != null && details.trim().isNotEmpty)
+            'details': details.trim(),
+        },
+      );
+      return ApiResult.success(data: SimpleResponse.fromJson({}));
+    });
+  }
+
+  @override
+  Future<ApiResult<CustomerReviewPage>> getStylistReceivedReviews({
+    int page = 1,
+  }) {
+    return run(() async {
+      final client = _clientWithRetry();
+      final response = await client.get<Map<String, dynamic>>(
+        AuthPath.stylistReviewsReceived,
+        queryParameters: {'page': page},
+      );
+      final data = response.data?['data'];
+      return ApiResult.success(
+        data: CustomerReviewPage.fromJson(data is Map ? data['reviews'] : null),
+      );
+    });
+  }
+
+  @override
+  Future<ApiResult<SimpleResponse>> reportStylistReview(
+    int reviewId, {
+    required String reason,
+    String? details,
+  }) {
+    return run(() async {
+      final client = getIt<HttpService>().client();
+      await client.post<Map<String, dynamic>>(
+        '/stylist/reviews/$reviewId/report',
+        data: {
+          'reason': reason,
+          if (details != null && details.trim().isNotEmpty)
+            'details': details.trim(),
+        },
+      );
+      return ApiResult.success(data: SimpleResponse.fromJson({}));
+    });
+  }
+
+  @override
   Future<ApiResult<SimpleResponse>> reviewCustomerAppointment(
     String id, {
     required int rating,
@@ -1507,11 +1650,16 @@ class SnipFairBackendRemoteSource extends BaseRemoteSource
   }
 
   @override
-  Future<ApiResult<DisputeList>> getDisputes() {
+  Future<ApiResult<DisputeList>> getDisputes({String? cursor, int? perPage}) {
     return run(() async {
       final client = _clientWithRetry();
       final response = await client.get<Map<String, dynamic>>(
         AuthPath.disputes,
+        queryParameters: {
+          // The API paginates by cursor under the `page` query name.
+          if (cursor != null) 'page': cursor,
+          if (perPage != null) 'per_page': perPage,
+        },
       );
       return ApiResult.success(
         data: DisputeList.fromJson(response.data!),

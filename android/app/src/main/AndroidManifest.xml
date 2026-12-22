@@ -52,7 +52,7 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
-        <!-- Veris Capture 1.3.0 face capture screen (docs.verisinfra.com/capture):
+        <!-- Veris Capture (1.3.0+, now 1.4.0) face capture screen (docs.verisinfra.com/capture):
              the Flutter launch theme is not a Material theme, so the SDK's
              activity needs this Material theme, or it cannot open. -->
         <activity

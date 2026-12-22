@@ -87,6 +87,11 @@ String transactionStatusLabel(
         ? 'Refunded'
         : transaction.status ?? 'N/A';
   }
+  final clientLabel = withdrawalClientStatusLabel(
+    transaction,
+    refundedWithdrawalIds: refundedWithdrawalIds,
+  );
+  if (clientLabel != null) return clientLabel;
   return switch (transaction.withdrawalStatus) {
     WithdrawalStatus.submitted => 'Submitted',
     WithdrawalStatus.processing => 'Processing',
@@ -99,6 +104,43 @@ String transactionStatusLabel(
     WithdrawalStatus.approved => withdrawalSentLabel,
     WithdrawalStatus.declined => 'Declined',
     null => transaction.status ?? 'N/A',
+  };
+}
+
+/// The badge for a withdrawal row whose server sent its client-safe
+/// `withdrawal_status`, or null when there is none (non-withdrawal rows,
+/// older servers, statuses this build does not know), so the caller falls
+/// back to the row's own `status`. Only `paid` is ever called sent, and never
+/// received; an approved or processing request is not money in the bank.
+String? withdrawalClientStatusLabel(
+  UserTransaction transaction, {
+  Set<String> refundedWithdrawalIds = const {},
+}) {
+  if (!transaction.isWithdrawal) return null;
+  return switch (transaction.withdrawalClientStatus?.toLowerCase()) {
+    'awaiting_approval' => 'Awaiting approval',
+    'pending' => 'Approved · not yet sent',
+    'processing' => 'Processing',
+    'paid' => withdrawalSentLabel,
+    'failed' => refundedWithdrawalIds.contains(transaction.withdrawalId)
+        ? 'Failed · Refunded'
+        : 'Failed',
+    'under_review' => 'Needs attention',
+    'reversed' => 'Reversed',
+    'closed' => 'Closed',
+    _ => null,
+  };
+}
+
+/// Badge tone for a withdrawal row with a client status: `true` when paid
+/// (green), `false` when failed, reversed or closed (red), null while still
+/// in progress (orange) or when there is no client status.
+bool? withdrawalClientStatusSucceeded(UserTransaction transaction) {
+  if (!transaction.isWithdrawal) return null;
+  return switch (transaction.withdrawalClientStatus?.toLowerCase()) {
+    'paid' => true,
+    'failed' || 'reversed' || 'closed' => false,
+    _ => null,
   };
 }
 

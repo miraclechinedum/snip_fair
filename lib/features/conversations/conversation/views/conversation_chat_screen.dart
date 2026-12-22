@@ -12,7 +12,13 @@ import 'package:snip_fair/core/domain/entities/chat_conversations_list/recipient
 import 'package:snip_fair/features/conversations/conversation/widgets/chat_input_field.dart';
 import 'package:snip_fair/features/conversations/conversation/widgets/chat_message_bubble.dart';
 import 'package:snip_fair/features/conversations/conversation/widgets/payment_request_form_bottom_sheet.dart';
+import 'package:snip_fair/features/conversations/widgets/chat_customer_link.dart';
 import 'package:snip_fair/features/safety/widgets/safety_user_actions.dart';
+
+/// Width kept free on EACH side of the chat header title: the back button on
+/// the left, the stylist's two actions (request payment, safety menu) on the
+/// right.
+const _headerSideReserve = 104.0;
 
 @RoutePage()
 class ConvesationChatScreen extends StatefulWidget {
@@ -162,8 +168,34 @@ class _ConvesationChatScreenState extends State<ConvesationChatScreen> {
       return null;
     }();
 
+    // A stylist chatting with a customer can open the customer's profile from
+    // the header; access is still decided per booking by the backend.
+    final participant = ChatParticipant.other(
+      currentUserId: _currentUserId,
+      recipient: widget.recipient,
+      initiator: widget.initiator,
+    );
+    final profileCustomerId =
+        participant?.customerIdForStylist(viewerIsStylist: isStylist);
+
     return Scaffold(
       appBar: CustomAppBar(
+        titleWidget: profileCustomerId == null
+            ? null
+            : ConstrainedBox(
+                // Centered between the back button (left) and the payment
+                // and safety actions (right), on any width.
+                constraints: BoxConstraints(
+                  maxWidth: (MediaQuery.sizeOf(context).width -
+                          2 * _headerSideReserve)
+                      .clamp(0, double.infinity),
+                ),
+                child: ChatCustomerHeader(
+                  participant: participant!,
+                  onOpenProfile: () =>
+                      openChatCustomerProfile(context, profileCustomerId),
+                ),
+              ),
         title: isInitiator
             ? widget.recipient?.name ?? 'Chat'
             : isRecipient

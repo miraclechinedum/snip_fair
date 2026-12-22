@@ -11,6 +11,7 @@ import 'package:snip_fair/core/presentation/theme/app_textstyle.dart';
 import 'package:snip_fair/core/presentation/widgets/buttons/custom_button.dart';
 import 'package:snip_fair/core/routing/routes.gr.dart';
 import 'package:snip_fair/core/utils/app_helper.dart';
+import 'package:snip_fair/core/utils/preferences/inactivity_notice_store.dart';
 import 'package:snip_fair/features/account/seller/profile_management/cubit/seller_profile_mgt_cubit.dart';
 
 const _supportEmail = 'support@snipfair.com';
@@ -39,8 +40,16 @@ PageRouteInfo<dynamic>? stylistRequirementRoute(String key, {String? email}) {
 /// requirements — comes from the backend's `stylist_account`; nothing is
 /// inferred from local profile data. Hidden for customers, for active
 /// accounts and while no status is known.
+///
+/// When the inactivity rule switched availability off, an explanation with an
+/// **Enable Availability** action is shown instead, once per switch-off, until
+/// the stylist acknowledges it or availability is on again. Nothing here ever
+/// switches availability on by itself.
 class StylistAccountStatusBanner extends StatelessWidget {
-  const StylistAccountStatusBanner({super.key});
+  const StylistAccountStatusBanner({super.key, this.noticeStore});
+
+  /// Where acknowledgements are kept; [InactivityNoticeStore.shared] when null.
+  final InactivityNoticeStore? noticeStore;
 
   @override
   Widget build(BuildContext context) {
@@ -50,7 +59,187 @@ class StylistAccountStatusBanner extends StatelessWidget {
       (SellerProfileMgtCubit cubit) => cubit.state.stylistAccount,
     );
     if (account == null || account.isActive) return const SizedBox.shrink();
+    final offAt = account.availabilityOffAt;
+    if (account.isOffForInactivity && offAt != null) {
+      final user = appState.user;
+      return _InactivityGate(
+        key: ValueKey('inactivity-$offAt'),
+        account: account,
+        email: user.email,
+        userKey: '${user.id ?? user.email ?? 'stylist'}',
+        offAt: offAt,
+        store: noticeStore ?? InactivityNoticeStore.shared(),
+      );
+    }
     return _StatusCard(account: account, email: appState.user.email);
+  }
+}
+
+/// Shows the inactivity explanation until it is acknowledged for this
+/// switch-off, then the ordinary "unavailable" card.
+class _InactivityGate extends StatefulWidget {
+  const _InactivityGate({
+    required this.account,
+    required this.email,
+    required this.userKey,
+    required this.offAt,
+    required this.store,
+    super.key,
+  });
+
+  final StylistAccountStatus account;
+  final String? email;
+  final String userKey;
+  final String offAt;
+  final InactivityNoticeStore store;
+
+  @override
+  State<_InactivityGate> createState() => _InactivityGateState();
+}
+
+class _InactivityGateState extends State<_InactivityGate> {
+  late bool _acknowledged =
+      widget.store.isAcknowledged(widget.userKey, widget.offAt);
+
+  @override
+  Widget build(BuildContext context) {
+    if (_acknowledged) {
+      return _StatusCard(account: widget.account, email: widget.email);
+    }
+    return _InactivityNotice(
+      onDismiss: () {
+        setState(() => _acknowledged = true);
+        widget.store.acknowledge(widget.userKey, widget.offAt);
+      },
+    );
+  }
+}
+
+class _InactivityNotice extends StatelessWidget {
+  const _InactivityNotice({required this.onDismiss});
+
+  final VoidCallback onDismiss;
+
+  static const title = 'Your profile was hidden because of inactivity';
+  static const body =
+      "You hadn't used Snipfair for 30 days, so your availability was "
+      "switched off and customers can't find or book you.";
+  static const stillActive =
+      'Your account is still active and approved. Nothing else has changed.';
+  static const howToReturn =
+      'Turn your availability on to appear to customers again. You will be '
+      'listed only while every existing requirement is met: approval, an '
+      'active account and verification.';
+
+  /// Enables availability through the existing API and reports what the
+  /// backend then confirms; never claims visibility it has not confirmed.
+  Future<void> _enable(BuildContext context) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final cubit = context.read<SellerProfileMgtCubit>();
+    await cubit.updateAvailability(isAvailable: true);
+
+    final state = cubit.state;
+    final update = state.updateAvailabilityState;
+    final account = state.stylistAccount;
+    final String message;
+    if (update.hasError) {
+      message = DomainError.from(
+        update.error,
+        fallback: 'Your availability could not be turned on. Please try '
+            'again.',
+      ).message;
+    } else if (account?.isActive ?? false) {
+      message = 'Availability is on. Customers can find and book you again.';
+    } else if (account?.isAvailable ?? false) {
+      message = "Availability is on. You'll appear to customers once every "
+          'listing requirement is met.';
+    } else {
+      message = "We couldn't confirm your availability yet. Pull down to "
+          'refresh and check again.';
+    }
+    messenger
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text(
+            message,
+            key: const Key('stylist_inactivity_result'),
+          ),
+        ),
+      );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const foreground = AppColors.warningText;
+    final bodyStyle = AppTextStyle.body2.copyWith(color: AppColors.blackShade1);
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      child: Container(
+        key: const Key('stylist_inactivity_notice'),
+        width: double.infinity,
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: AppColors.warningBg,
+          borderRadius: BorderRadius.circular(12).r,
+          border: Border.all(color: foreground.withValues(alpha: 0.35)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Iconsax.pause_circle, color: foreground, size: 22),
+                10.horizontalSpace,
+                Expanded(
+                  child: Text(
+                    title,
+                    key: const Key('stylist_inactivity_title'),
+                    style: AppTextStyle.subTitle1.copyWith(
+                      color: foreground,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            8.verticalSpace,
+            Text(body, style: bodyStyle),
+            6.verticalSpace,
+            Text(stillActive, style: bodyStyle),
+            6.verticalSpace,
+            Text(howToReturn, style: bodyStyle),
+            14.verticalSpace,
+            BlocBuilder<SellerProfileMgtCubit, SellerProfileMgtState>(
+              buildWhen: (p, c) =>
+                  p.updateAvailabilityState != c.updateAvailabilityState,
+              builder: (context, state) => CustomButton(
+                key: const Key('stylist_inactivity_enable'),
+                title: 'Enable Availability',
+                isLoading: state.updateAvailabilityState.isLoading,
+                onPressed: state.updateAvailabilityState.isLoading
+                    ? null
+                    : () => _enable(context),
+              ),
+            ),
+            Align(
+              child: TextButton(
+                key: const Key('stylist_inactivity_dismiss'),
+                onPressed: onDismiss,
+                child: Text(
+                  'Not now',
+                  style: AppTextStyle.body2.copyWith(color: AppColors.grey3),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

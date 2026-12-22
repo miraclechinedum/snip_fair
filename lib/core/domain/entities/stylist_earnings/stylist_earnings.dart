@@ -4,6 +4,7 @@ import 'package:snip_fair/core/domain/entities/stylist_earnings/settings.dart';
 import 'package:snip_fair/core/domain/entities/stylist_earnings/statistics.dart';
 import 'package:snip_fair/core/domain/entities/payment_method/payment_method.dart';
 import 'package:snip_fair/core/domain/entities/customer_wallet_transaction_list/datum.dart';
+import 'package:snip_fair/core/domain/entities/test_funds/test_funds.dart';
 
 part 'stylist_earnings.g.dart';
 
@@ -15,10 +16,12 @@ class StylistEarnings {
     this.paymentMethod,
     this.paymentMethods,
     this.settings,
+    this.testFunds,
   });
 
   factory StylistEarnings.fromJson(Map<String, dynamic> json) {
-    return _$StylistEarningsFromJson(json);
+    return _$StylistEarningsFromJson(json)
+      ..testFunds = TestFunds.tryParse(json['test_funds']);
   }
   Statistics? statistics;
 
@@ -39,7 +42,15 @@ class StylistEarnings {
   List<PaymentMethod>? paymentMethods;
   Settings? settings;
 
-  Map<String, dynamic> toJson() => _$StylistEarningsToJson(this);
+  /// Test earnings of an account enrolled in app testing (null otherwise).
+  /// Never part of the real statistics, escrow or payouts. Parsed by hand.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  TestFunds? testFunds;
+
+  Map<String, dynamic> toJson() => {
+        ..._$StylistEarningsToJson(this),
+        if (testFunds != null) 'test_funds': testFunds!.toJson(),
+      };
 }
 
 /// Parses the `transactions` list of `GET /stylist/earnings`. A malformed row

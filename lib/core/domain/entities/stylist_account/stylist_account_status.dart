@@ -70,7 +70,13 @@ class StylistAccountStatus extends Equatable {
     this.missingRequirements = const [],
     this.completionPercent,
     this.message,
+    this.availabilityOffReason,
+    this.availabilityOffAt,
   });
+
+  /// `availability_off_reason` value when the inactivity rule switched
+  /// availability off.
+  static const offForInactivity = 'inactivity';
 
   final bool isActive;
   final StylistAccountState state;
@@ -88,6 +94,21 @@ class StylistAccountStatus extends Equatable {
   final int? completionPercent;
   final String? message;
 
+  /// Why availability is off (`inactivity`, `account_deactivated`,
+  /// `verification_incomplete`), or null (the stylist's own choice, unknown,
+  /// or available).
+  final String? availabilityOffReason;
+
+  /// When availability was switched off, exactly as the backend sent it
+  /// (ISO 8601). Identifies one switch-off, so a notice acknowledged for it is
+  /// shown again only after the next one.
+  final String? availabilityOffAt;
+
+  /// The inactivity rule switched availability off and it is still off.
+  bool get isOffForInactivity =>
+      state == StylistAccountState.unavailable &&
+      availabilityOffReason == offForInactivity;
+
   /// Null unless [json] is a map with a boolean `is_active` — without it the
   /// block cannot say whether the stylist is active, so it is not trusted.
   static StylistAccountStatus? tryParse(Object? json) {
@@ -100,6 +121,8 @@ class StylistAccountStatus extends Equatable {
     final message = json['message'];
     final approval = json['approval_status'];
     final percent = json['completion_percent'];
+    final offReason = json['availability_off_reason'];
+    final offAt = json['availability_off_at'];
     return StylistAccountStatus(
       isActive: isActive,
       state: StylistAccountState.fromApi(rawState),
@@ -122,6 +145,9 @@ class StylistAccountStatus extends Equatable {
       message: message is String && message.trim().isNotEmpty
           ? message.trim()
           : null,
+      availabilityOffReason:
+          offReason is String && offReason.isNotEmpty ? offReason : null,
+      availabilityOffAt: offAt is String && offAt.isNotEmpty ? offAt : null,
     );
   }
 
@@ -174,5 +200,7 @@ class StylistAccountStatus extends Equatable {
         missingRequirements,
         completionPercent,
         message,
+        availabilityOffReason,
+        availabilityOffAt,
       ];
 }

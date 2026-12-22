@@ -7,6 +7,7 @@ class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
   const CustomAppBar({
     super.key,
     this.title,
+    this.titleWidget,
     this.showLeadingArrow = true,
     this.shrinkAppBar = false,
     this.elevation = false,
@@ -17,6 +18,11 @@ class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
   }) : preferredSize = const Size.fromHeight(50);
 
   final String? title;
+
+  /// Shown instead of [title] when set (e.g. a tappable chat header); the
+  /// caller bounds its width so it stays clear of the back button and
+  /// [actions].
+  final Widget? titleWidget;
   final bool showLeadingArrow;
   final bool shrinkAppBar;
   final bool elevation;
@@ -71,7 +77,14 @@ class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
                   ),
                 ),
               20.horizontalSpace,
-              if (title != null)
+              if (titleWidget != null)
+                Align(
+                  alignment: showLeadingArrow
+                      ? Alignment.center
+                      : Alignment.centerLeft,
+                  child: titleWidget,
+                )
+              else if (title != null)
                 Align(
                   alignment: showLeadingArrow
                       ? Alignment.center

@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:snip_fair/core/domain/entities/stylist_account/stylist_account_status.dart';
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:snip_fair/features/customer_reviews/views/my_reviews_screen.dart';
+import 'package:snip_fair/features/customer_reviews/views/stylist_reviews_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:snip_fair/core/utils/utils.dart';
 import 'package:snip_fair/core/routing/routes.gr.dart';
@@ -19,7 +21,6 @@ import 'package:snip_fair/core/presentation/widgets/support_webview_widget.dart'
 import 'package:snip_fair/features/conversations/cubit/conversations_cubit.dart';
 import 'package:snip_fair/features/safety/views/blocked_users_screen.dart';
 import 'package:snip_fair/features/account/face_verification/views/face_verification_screen.dart';
-import 'package:snip_fair/features/account/identity_verification/views/identity_verification_screen.dart';
 import 'package:snip_fair/features/safety/views/safety_reports_screen.dart';
 import 'package:snip_fair/features/account/seller/shared/profile_completeness_compact_view.dart';
 import 'package:snip_fair/features/account/seller/profile_management/cubit/seller_profile_mgt_cubit.dart';
@@ -79,6 +80,18 @@ class AccountMainScreen extends StatelessWidget {
 
                     context.router.push(const SellerProfileManagementRoute());
                   },
+                ),
+                // Reviews customers wrote about me, with a Report action.
+                ListTile(
+                  key: const Key('account-stylist-reviews'),
+                  leading: const Icon(Iconsax.star),
+                  title: const AppText(
+                    text: 'Reviews about me',
+                    fontSize: 16,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  onTap: () =>
+                      context.router.pushWidget(const StylistReviewsScreen()),
                 ),
                 ListTile(
                   leading: const Icon(Iconsax.bag_2),
@@ -269,18 +282,24 @@ class AccountMainScreen extends StatelessWidget {
                     context.pushRoute(const CustomerPaymentHistoryRoute());
                   },
                 ),
-              ],
-              // Both roles: identity verification status / start.
-              ListTile(
-                key: const Key('account-identity-verification'),
-                leading: const Icon(Iconsax.verify),
-                title: const AppText(
-                  text: 'Identity verification',
-                  fontSize: 16,
-                  fontWeight: FontWeight.w500,
+                // Two-way reviews: what stylists wrote about me, and what I
+                // wrote about stylists (kept apart).
+                ListTile(
+                  key: const Key('account-my-reviews'),
+                  leading: const Icon(Iconsax.star),
+                  title: const AppText(
+                    text: 'My reviews',
+                    fontSize: 16,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  onTap: () =>
+                      context.router.pushWidget(const MyReviewsScreen()),
                 ),
-                onTap: () => openIdentityVerification(context),
-              ),
+              ],
+              // Identity verification (KYC) has no provider yet, so its menu
+              // entry is hidden. The screen, `openIdentityVerification` and
+              // the badge logic are kept; restore the ListTile (key
+              // 'account-identity-verification') once a provider is live.
               // Both roles: optional face (liveness) check. Hidden until
               // the provider SDK ships in this app.
               const FaceVerificationAccountTile(
@@ -309,15 +328,9 @@ class AccountMainScreen extends StatelessWidget {
                   fontSize: 16,
                   fontWeight: FontWeight.w500,
                 ),
-                onTap: () {
-                  // Signed in with a one-time session code, not the token.
-                  context.router.pushWidget(
-                    const SupportWebViewWidget(
-                      title: 'Disputes',
-                      webPath: 'disputes',
-                    ),
-                  );
-                },
+                // Native list; each dispute's details open on the website,
+                // signed in with a one-time session code (not the token).
+                onTap: () => context.router.push(const DisputesRoute()),
               ),
               ListTile(
                 leading: const Icon(Iconsax.shield_tick),

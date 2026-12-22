@@ -5,6 +5,7 @@ import 'package:iconsax/iconsax.dart';
 import 'package:flutter/material.dart';
 import 'package:auto_route/auto_route.dart';
 import 'package:snip_fair/core/services/session_status_holder.dart';
+import 'package:snip_fair/core/services/stylist_activity_reporter.dart';
 import 'package:snip_fair/gen/assets.gen.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluttertoast/fluttertoast.dart';
@@ -28,7 +29,6 @@ import 'package:snip_fair/features/appointments/customer_appointments/cubit/cust
 import 'package:snip_fair/features/appointments/stylist_appointments/cubit/seller_appoint_mgt_cubit.dart';
 import 'package:snip_fair/core/presentation/theme/app_textstyle.dart';
 import 'package:snip_fair/core/presentation/widgets/buttons/buttons.dart';
-import 'package:snip_fair/core/presentation/widgets/support_webview_widget.dart';
 import 'package:snip_fair/features/conversations/cubit/conversations_cubit.dart';
 import 'package:snip_fair/features/appointments/update_create_appointment/data/booking_attempt_reconciler.dart';
 import 'package:snip_fair/features/appointments/update_create_appointment/data/card_tip_recovery.dart';
@@ -67,6 +67,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       NotificationService.instance.setTapHandler(_handleNotificationTap);
+      _reportForegroundActivity();
     });
     _setupInAppChatToast();
     _requestPushPermissionWhenSignedIn();
@@ -174,6 +175,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
       if (context.read<AppCubit>().state.isStylist) {
         context.read<SellerProfileMgtCubit>().getProfileDetails(true);
       }
+      _reportForegroundActivity();
     } else {
       // Any non-resumed state (paused / inactive / hidden / detached) —
       // pause the polling loop to save battery / data. If a push arrives
@@ -183,6 +185,20 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
         ..pauseMessagePolling()
         ..pausePaymentStatusPolling();
     }
+  }
+
+  /// Stylists: genuine foreground use for the 30-day inactivity rule (only
+  /// while resumed, at most hourly; see [StylistActivityReporter]).
+  void _reportForegroundActivity() {
+    final appState = context.read<AppCubit>().state;
+    unawaited(
+      StylistActivityReporter.shared().onForeground(
+        isStylist:
+            appState.status == AuthStatus.authenticated && appState.isStylist,
+        lifecycle: WidgetsBinding.instance.lifecycleState,
+        userKey: '${appState.user.id ?? appState.user.email ?? 'stylist'}',
+      ),
+    );
   }
 
   /// The push permission prompt (iOS; Android 13+): asked here, once a
@@ -294,10 +310,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
               : const SellerEarningRoute(),
         );
       case PushDestinationKind.dispute:
-        // Signed in on the website with a one-time session code.
-        appRouter.pushWidget(
-          const SupportWebViewWidget(title: 'Disputes', webPath: 'disputes'),
-        );
+        // Native list; details open on the website (one-time session code).
+        appRouter.push(const DisputesRoute());
       case PushDestinationKind.profile:
         appRouter.push(
           state.isStylist

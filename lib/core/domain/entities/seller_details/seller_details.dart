@@ -58,6 +58,8 @@ class SellerDetails {
     this.reviews,
     this.workingHours,
     this.identityVerified,
+    this.profileAccess,
+    this.bookable,
   });
 
   factory SellerDetails.fromJson(Map<String, dynamic> json) {
@@ -142,6 +144,17 @@ class SellerDetails {
   List<Review>? reviews;
   @JsonKey(name: 'working_hours')
   List<WorkingHour>? workingHours;
+
+  /// `profile_access`: `historical` when the backend returns a customer's
+  /// limited profile of a stylist they booked who is no longer publicly
+  /// listed (HistoricalStylistResource). Absent on ordinary public profiles.
+  @JsonKey(name: 'profile_access', fromJson: toStringOrNull)
+  String? profileAccess;
+
+  /// `bookable`: `false` on a historical profile. Absent (null) on ordinary
+  /// public profiles, which keep their existing behaviour.
+  @JsonKey(fromJson: parseFlexibleBool)
+  bool? bookable;
 
   Map<String, dynamic> toJson() => _$SellerDetailsToJson(this);
 }

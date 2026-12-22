@@ -73,6 +73,8 @@ SellerDetails _$SellerDetailsFromJson(Map<String, dynamic> json) =>
           ?.map((e) => WorkingHour.fromJson(e as Map<String, dynamic>))
           .toList(),
       identityVerified: parseFlexibleBool(json['identity_verified']),
+      profileAccess: toStringOrNull(json['profile_access']),
+      bookable: parseFlexibleBool(json['bookable']),
     )..completedAppointmentsCount =
         (json['completed_appointments_count'] as num?)?.toInt();
 
@@ -125,4 +127,6 @@ Map<String, dynamic> _$SellerDetailsToJson(SellerDetails instance) =>
       'media_urls': instance.mediaUrls,
       'reviews': instance.reviews,
       'working_hours': instance.workingHours,
+      'profile_access': instance.profileAccess,
+      'bookable': instance.bookable,
     };

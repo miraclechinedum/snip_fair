@@ -512,8 +512,8 @@ void main() {
     final dialog = tester
         .widget<OnSuccessDialogContent>(find.byType(OnSuccessDialogContent));
     expect(dialog.mainText, 'Withdrawal Request Submitted');
-    expect(dialog.subtext, contains('has been submitted'));
-    expect(dialog.subtext, contains('has not completed yet'));
+    expect(dialog.subtext, contains('has been submitted for review'));
+    expect(dialog.subtext, contains('it has not been paid yet'));
   });
 
   final failures = <String, (RemoteException, String)>{
@@ -692,11 +692,11 @@ void main() {
           .thenAnswer((_) async => results.removeAt(0));
     }
 
-    test('only `paid` is described as sent to the bank, never as received',
-        () {
+    test('only `paid` is described as sent to the bank, never as received', () {
       for (final status in WithdrawalRecordStatus.values) {
         final raw = switch (status) {
           WithdrawalRecordStatus.underReview => 'under_review',
+          WithdrawalRecordStatus.awaitingApproval => 'awaiting_approval',
           _ => status.name,
         };
         final text =
@@ -733,6 +733,7 @@ void main() {
         () {
       final texts = {
         for (final raw in [
+          'awaiting_approval',
           'pending',
           'processing',
           'under_review',
@@ -743,12 +744,18 @@ void main() {
           raw: SellerEarningScreen.recoveredWithdrawalMessage(record(raw)),
       };
       expect(texts.values.toSet(), hasLength(texts.length));
-      expect(texts['pending'], contains('waiting to be sent to your bank'));
+      expect(texts['awaiting_approval'], contains('for Snipfair to review'));
+      expect(texts['pending'], contains('approved and is waiting to be sent'));
       expect(texts['processing'], contains('is being processed'));
       expect(texts['under_review'], contains('reviewed by our team'));
       expect(texts['failed'], contains('failed and was not paid'));
       expect(texts['reversed'], contains('reversed by the bank'));
-      for (final raw in ['pending', 'processing', 'under_review']) {
+      for (final raw in [
+        'awaiting_approval',
+        'pending',
+        'processing',
+        'under_review',
+      ]) {
         expect(texts[raw], contains('It has not been paid yet.'), reason: raw);
       }
     });

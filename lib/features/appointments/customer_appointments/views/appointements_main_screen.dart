@@ -133,7 +133,7 @@ class AppointmentCard extends StatelessWidget {
               GestureDetector(
                 onTap: () {
                   context.router.push(
-                    StylistSellerDetailsRoute(id: appointment.stylistId),
+                    StylistSellerDetailsRoute(id: stylistUserIdOf(appointment)),
                   );
                 },
                 child: CircleAvatar(
@@ -164,7 +164,7 @@ class AppointmentCard extends StatelessWidget {
                 child: GestureDetector(
                   onTap: () {
                     context.router.push(
-                      StylistSellerDetailsRoute(id: appointment.stylistId),
+                      StylistSellerDetailsRoute(id: stylistUserIdOf(appointment)),
                     );
                   },
                   child: Column(
@@ -386,4 +386,12 @@ String? customerAppointmentLocation(CustomerAppointment appointment) {
   final address = appointment.serviceNotes?.trim() ?? '';
   if (address.isEmpty || address.toLowerCase() == 'null') return null;
   return address;
+}
+
+/// The stylist's user id for [appointment]: `stylist_id`, else the loaded
+/// stylist's `id` (the same user; both are what the profile endpoint expects).
+String? stylistUserIdOf(CustomerAppointment appointment) {
+  final id = appointment.stylistId?.trim();
+  if (id != null && id.isNotEmpty) return id;
+  return appointment.stylist?.id?.toString();
 }

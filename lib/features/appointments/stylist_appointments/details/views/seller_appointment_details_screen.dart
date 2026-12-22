@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:iconsax/iconsax.dart';
 import 'package:snip_fair/features/account/face_verification/views/face_verification_required_dialog.dart';
+import 'package:snip_fair/features/customer_reviews/customer_review_actions.dart';
 import 'package:snip_fair/features/safety/widgets/appointment_messaging_section.dart';
 import 'package:snip_fair/core/di/injector.dart';
 import 'package:snip_fair/core/utils/utils.dart';
@@ -185,30 +187,41 @@ class SellerAppointmentDetailsScreen extends StatelessWidget implements AutoRout
                                   text: 'Booking ID: ',
                                   fontWeight: FontWeight.w600,
                                 ),
-                                80.horizontalSpace,
-                                const Spacer(),
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    SelectableText(
-                                      appointment.bookingId?.toString() ?? 'N/A',
-                                      textAlign: TextAlign.end,
-                                    ),
-                                    4.horizontalSpace,
-                                    GestureDetector(
-                                      onTap: () {
-                                        AppHelper.copyToClipboard(
-                                          context,
+                                16.horizontalSpace,
+                                // Full id: wraps when narrow,
+                                // selectable and copyable.
+                                Expanded(
+                                  child: Row(
+                                    key: const Key('booking-id-row'),
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Flexible(
+                                        child: SelectableText(
                                           appointment.bookingId?.toString() ?? 'N/A',
-                                        );
-                                      },
-                                      child: const Icon(
-                                        Icons.copy,
-                                        size: 16,
-                                        color: Colors.blue,
+                                          key: const Key('booking-id-text'),
+                                          textAlign: TextAlign.end,
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                      4.horizontalSpace,
+                                      GestureDetector(
+                                        key: const Key('booking-id-copy'),
+                                        onTap: () {
+                                          AppHelper.copyToClipboard(
+                                            context,
+                                            appointment.bookingId?.toString() ?? 'N/A',
+                                          );
+                                        },
+                                        child: const Icon(
+                                          Icons.copy,
+                                          size: 16,
+                                          color: Colors.blue,
+                                          semanticLabel: 'Copy booking ID',
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ],
                             ),
@@ -285,26 +298,67 @@ class SellerAppointmentDetailsScreen extends StatelessWidget implements AutoRout
                                   ),
                                 ),
                                 12.horizontalSpace,
-                                Container(
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(23),
-                                    color: appointment.status?.toStatusColor().withOpacity(0.1),
-                                  ),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 5,
-                                  ),
-                                  child: AppText(
-                                    text: appointment.status
-                                        .toStylistStatusText(),
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w600,
-                                    color: appointment.status.toStatusColor(),
+                                // Narrow: the status wraps, the
+                                // name keeps its place.
+                                Flexible(
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(23),
+                                      color: appointment.status?.toStatusColor().withOpacity(0.1),
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 5,
+                                    ),
+                                    child: AppText(
+                                      text: appointment.status
+                                          .toStylistStatusText(),
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w600,
+                                      color: appointment.status.toStatusColor(),
+                                    ),
                                   ),
                                 ),
                               ],
                             ),
                             12.verticalSpace,
+                            // Two-way reviews: offered by the backend for THIS
+                            // booking only (status and time); never a search.
+                            if (allows(AppointmentAction.viewCustomerProfile) ||
+                                allows(AppointmentAction.reviewCustomer))
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  if (allows(
+                                    AppointmentAction.viewCustomerProfile,
+                                  ))
+                                    OutlinedButton.icon(
+                                      key: const Key('view-customer-profile'),
+                                      icon: const Icon(
+                                        Iconsax.profile_circle,
+                                        size: 18,
+                                      ),
+                                      label: const Text(
+                                        'View Customer Profile',
+                                      ),
+                                      onPressed: () =>
+                                          CustomerReviewActions
+                                              .openCustomerProfile(
+                                        context,
+                                        appointmentId: appointmentId!,
+                                      ),
+                                    ),
+                                  if (allows(AppointmentAction.reviewCustomer))
+                                    OutlinedButton.icon(
+                                      key: const Key('review-customer'),
+                                      icon: const Icon(Iconsax.star, size: 18),
+                                      label: const Text('Review customer'),
+                                      onPressed: () =>
+                                          _reviewCustomer(context, cubit),
+                                    ),
+                                ],
+                              ),
                           ],
                         ),
                       ),
@@ -764,6 +818,19 @@ class SellerAppointmentDetailsScreen extends StatelessWidget implements AutoRout
         ),
       ),
     );
+  }
+
+  /// The stylist reviews this booking's customer (two-way reviews).
+  Future<void> _reviewCustomer(
+    BuildContext context,
+    SellerAppointmentDetailsCubit cubit,
+  ) async {
+    final submitted = await CustomerReviewActions.reviewCustomer(
+      context,
+      appointmentId: appointmentId!,
+    );
+    if (!submitted) return;
+    await cubit.getAppointmentDetails(appointmentId!, silent: true);
   }
 
   @override

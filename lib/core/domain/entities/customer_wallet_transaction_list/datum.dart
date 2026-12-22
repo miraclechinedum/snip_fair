@@ -29,7 +29,8 @@ class UserTransaction {
   factory UserTransaction.fromJson(Map<String, dynamic> json) =>
       _$UserTransactionFromJson(json)
         ..appointment = TransactionAppointment.tryParse(json['appointment'])
-        ..paymentMethod = _text(json['payment_method']);
+        ..paymentMethod = _text(json['payment_method'])
+        ..withdrawalClientStatus = _text(json['withdrawal_status']);
 
   /// One row of `GET /stylist/earnings` `transactions`, which Laravel builds
   /// as `{id, name, email, requestId, purpose, requestTime, amount, status,
@@ -79,7 +80,7 @@ class UserTransaction {
       reference: reference,
       createdAt: _parseRequestTime(row['requestTime']),
       isEscrow: isPouch,
-    );
+    )..withdrawalClientStatus = _text(row['withdrawal_status']);
   }
 
   static String? _text(Object? value) {
@@ -121,6 +122,13 @@ class UserTransaction {
   /// `wallet`, `card` or `deposit` for an appointment payment, when known.
   @JsonKey(includeFromJson: false, includeToJson: false)
   String? paymentMethod;
+
+  /// For a withdrawal row: the client-safe withdrawal status Laravel sends
+  /// as `withdrawal_status` (`WithdrawalPayoutLedger::CLIENT_STATUSES`, e.g.
+  /// `awaiting_approval`, `pending`, `paid`). Null for other rows and from
+  /// older servers, which are then read from [status] alone.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  String? withdrawalClientStatus;
 
   /// A payment for a booking (not a Payment Request, top-up, refund, ...).
   bool get isAppointmentPayment => type == 'payment' && appointment != null;

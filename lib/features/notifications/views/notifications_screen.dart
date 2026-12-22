@@ -11,7 +11,6 @@ import 'package:very_good_infinite_list/very_good_infinite_list.dart';
 import 'package:snip_fair/core/presentation/widgets/custom_appbar.dart';
 import 'package:snip_fair/core/presentation/widgets/list_load_error.dart';
 import 'package:snip_fair/core/presentation/widgets/buttons/custom_button.dart';
-import 'package:snip_fair/core/presentation/widgets/support_webview_widget.dart';
 import 'package:snip_fair/features/conversations/cubit/conversations_cubit.dart';
 import 'package:snip_fair/features/notifications/notification_destination.dart';
 import 'package:snip_fair/features/notifications/cubit/notifications_cubit.dart';
@@ -270,9 +269,7 @@ class _NotificationTileState extends State<NotificationTile> {
         context.router.push(ConversationListRoute());
 
       case NotificationDestinationKind.dispute:
-        context.router.pushWidget(
-          const SupportWebViewWidget(title: 'Disputes', webPath: 'disputes'),
-        );
+        context.router.push(const DisputesRoute());
 
       case NotificationDestinationKind.none:
         break;

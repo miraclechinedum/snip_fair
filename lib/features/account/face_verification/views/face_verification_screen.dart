@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:snip_fair/core/data/repositories/profile_repository.dart';
 import 'package:snip_fair/core/di/injector.dart';
@@ -132,16 +133,27 @@ class FaceVerificationScreen extends StatelessWidget {
                 padding: const EdgeInsets.all(20),
                 children: [
                   _StatusCard(status: status),
-                  if (state.message != null) ...[
+                  if (state.message != null && !state.busy) ...[
                     const SizedBox(height: 16),
                     _OutcomeMessage(message: state.message!),
+                    _OutcomeActions(state: state),
+                    if (state.message!.kind.showTips) ...[
+                      const SizedBox(height: 12),
+                      const FaceCaptureTips(),
+                    ],
                   ],
                   const SizedBox(height: 20),
                   if (state.busy)
-                    const Center(
-                      key: Key('face-flow-busy'),
-                      child: CircularProgressIndicator(),
-                    )
+                    state.progressText == null
+                        ? const Center(
+                            key: Key('face-flow-busy'),
+                            child: CircularProgressIndicator(),
+                          )
+                        : FaceFlowProgress(
+                            key: const Key('face-flow-busy'),
+                            phase: state.phase,
+                            text: state.progressText!,
+                          )
                   else if (!status.providerAvailable && !status.verified)
                     const _Notice(
                       key: Key('face-provider-unavailable'),
@@ -279,19 +291,231 @@ class _OutcomeMessage extends StatelessWidget {
     final good = message.kind == FaceFlowMessageKind.verified;
     final neutral = message.kind == FaceFlowMessageKind.canceled ||
         message.kind == FaceFlowMessageKind.unsupported;
+    final color = good
+        ? Colors.green
+        : neutral
+            ? Colors.blueGrey
+            : Colors.orange;
+    final icon = good
+        ? Icons.verified_outlined
+        : switch (message.kind) {
+            FaceFlowMessageKind.positioning => Icons.center_focus_weak,
+            FaceFlowMessageKind.cameraPermission ||
+            FaceFlowMessageKind.cameraUnavailable =>
+              Icons.no_photography_outlined,
+            FaceFlowMessageKind.timeout => Icons.timer_off_outlined,
+            _ => neutral ? Icons.info_outline : Icons.error_outline,
+          };
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        key: const Key('face-flow-message'),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, color: color.shade800),
+            const SizedBox(width: 10),
+            Expanded(child: Text(message.text)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// General advice for the provider's camera screen, shown before the camera
+/// opens and after an attempt that could not see the face well. These are
+/// tips, not detector readings: the live instructions come from the camera
+/// screen itself.
+class FaceCaptureTips extends StatelessWidget {
+  const FaceCaptureTips({super.key});
+
+  static const tips = <(IconData, String)>[
+    (Icons.stay_current_portrait, 'Hold your phone upright, at eye level.'),
+    (
+      Icons.face_outlined,
+      'Position your face inside the oval, about an arm’s length away.',
+    ),
+    (
+      Icons.visibility_outlined,
+      'Keep your head straight and look directly at the camera.',
+    ),
+    (Icons.person_outline, 'Only one person should be visible.'),
+    (
+      Icons.wb_sunny_outlined,
+      'Use a bright area, with no strong light behind you.',
+    ),
+    (Icons.masks_outlined, 'Remove sunglasses, masks or hats.'),
+    (
+      Icons.pan_tool_outlined,
+      'Follow the instructions on the camera screen and hold still when '
+          'asked.',
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
     return Container(
-      key: const Key('face-flow-message'),
+      key: const Key('face-capture-tips'),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: (good
-                ? Colors.green
-                : neutral
-                    ? Colors.blueGrey
-                    : Colors.orange)
-            .withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.grey.shade300),
       ),
-      child: Text(message.text),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'For a quick check',
+            style: TextStyle(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          for (final (icon, text) in tips)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(icon, size: 20, color: Colors.black54),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(text)),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Where a running check is: prepare → capture → verify, with what is
+/// happening in words. Announced to screen readers as it changes.
+class FaceFlowProgress extends StatelessWidget {
+  const FaceFlowProgress({required this.phase, required this.text, super.key});
+
+  final FaceFlowPhase phase;
+  final String text;
+
+  static const steps = ['Prepare', 'Capture', 'Verify'];
+
+  int get _current => switch (phase) {
+        FaceFlowPhase.idle || FaceFlowPhase.starting => 0,
+        FaceFlowPhase.capturing => 1,
+        FaceFlowPhase.checking => 2,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return Semantics(
+      liveRegion: true,
+      label: 'Step ${_current + 1} of ${steps.length}: ${steps[_current]}. '
+          '$text',
+      child: ExcludeSemantics(
+        child: Column(
+          children: [
+            Row(
+              children: [
+                for (var i = 0; i < steps.length; i++) ...[
+                  Expanded(
+                    child: Column(
+                      children: [
+                        Container(
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color:
+                                i <= _current ? primary : Colors.grey.shade300,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          steps[i],
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: i == _current
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: i <= _current ? null : Colors.black45,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (i < steps.length - 1) const SizedBox(width: 8),
+                ],
+              ],
+            ),
+            const SizedBox(height: 16),
+            const SizedBox.square(
+              dimension: 28,
+              child: CircularProgressIndicator(strokeWidth: 3),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              text,
+              key: const Key('face-flow-progress-text'),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// After an unsuccessful attempt: "Open Settings" when the camera is
+/// blocked, and "Copy diagnostic details" (no photos or face data) for
+/// support. Nothing is sent anywhere unless the user pastes it.
+class _OutcomeActions extends StatelessWidget {
+  const _OutcomeActions({required this.state});
+
+  final FaceVerificationState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final kind = state.message?.kind;
+    final diagnostics = state.diagnostics;
+    final settings = kind == FaceFlowMessageKind.cameraPermission;
+    final copy = diagnostics != null && kind != FaceFlowMessageKind.verified;
+    if (!settings && !copy) return const SizedBox.shrink();
+    return Wrap(
+      spacing: 8,
+      children: [
+        if (settings)
+          TextButton.icon(
+            key: const Key('face-open-settings'),
+            icon: const Icon(Icons.settings_outlined),
+            label: const Text('Open Settings'),
+            onPressed: () =>
+                context.read<FaceVerificationCubit>().openSettings(),
+          ),
+        if (copy)
+          TextButton.icon(
+            key: const Key('face-copy-diagnostics'),
+            icon: const Icon(Icons.copy_outlined),
+            label: const Text('Copy diagnostic details'),
+            onPressed: () async {
+              await Clipboard.setData(
+                ClipboardData(text: diagnostics.toSupportText()),
+              );
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'Diagnostic details copied. They contain no photos or '
+                    'face data.',
+                  ),
+                ),
+              );
+            },
+          ),
+      ],
     );
   }
 }
@@ -362,7 +586,14 @@ class _FaceConsentScreenState extends State<FaceConsentScreen> {
   Future<void> _continue() async {
     final cubit = context.read<FaceVerificationCubit>();
     await cubit.verify(consented: _agreed);
-    if (mounted) Navigator.of(context).pop();
+    if (!mounted) return;
+    // After an attempt the same person can simply repeat (e.g. the camera
+    // couldn't see the face), stay here with what to change and "Try
+    // again". Verified, cancelled or not possible: back to where they were.
+    final kind = cubit.state.message?.kind;
+    if (cubit.state.verified || kind == null || !kind.staysOnConsent) {
+      Navigator.of(context).pop();
+    }
   }
 
   @override
@@ -416,6 +647,15 @@ class _FaceConsentScreenState extends State<FaceConsentScreen> {
                   _Notice(message: loadError.message),
                 ],
                 const SizedBox(height: 12),
+                if (state.message != null &&
+                    !state.busy &&
+                    state.message!.kind.staysOnConsent) ...[
+                  _OutcomeMessage(message: state.message!),
+                  _OutcomeActions(state: state),
+                  const SizedBox(height: 12),
+                ],
+                const FaceCaptureTips(),
+                const SizedBox(height: 12),
                 CheckboxListTile(
                   key: const Key('face-consent-checkbox'),
                   contentPadding: EdgeInsets.zero,
@@ -444,8 +684,20 @@ class _FaceConsentScreenState extends State<FaceConsentScreen> {
                           dimension: 20,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Text('Continue'),
+                      : Text(
+                          state.message?.kind.staysOnConsent ?? false
+                              ? 'Try again'
+                              : 'Continue',
+                        ),
                 ),
+                if (state.busy && state.progressText != null) ...[
+                  const SizedBox(height: 20),
+                  FaceFlowProgress(
+                    key: const Key('face-consent-progress'),
+                    phase: state.phase,
+                    text: state.progressText!,
+                  ),
+                ],
               ],
             );
           },

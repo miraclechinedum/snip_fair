@@ -129,6 +129,57 @@ void main() {
     expect(find.text('Capitec Bank'), findsOneWidget);
   });
 
+  testWidgets(
+      'test earnings appear in their own card; the real figures are unchanged',
+      (tester) async {
+    when(repo.getEarnings).thenAnswer(
+      (_) async => _ok({
+        ...problematicEarningsResponse(),
+        'test_funds': {
+          'balance': 47.5,
+          'withdrawable': false,
+          'label': 'TEST FUNDS — NOT WITHDRAWABLE',
+          'description': 'For app testing only.',
+          'entries': [
+            {
+              'id': 3,
+              'type': 'escrow_release',
+              'label': 'Test earnings released',
+              'amount': 47.5,
+            },
+          ],
+        },
+      }),
+    );
+
+    await pumpScreen(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('test_funds_card')), findsOneWidget);
+    expect(find.text('TEST FUNDS — NOT WITHDRAWABLE'), findsOneWidget);
+    expect(shown(tester, 'test_funds_balance'), 'R47.50');
+    // Real figures exactly as without test funds.
+    expect(shown(tester, 'earnings_total_earned'), 'R1,600.50');
+    expect(shown(tester, 'earnings_available_balance'), 'R1,250.50');
+    expect(shown(tester, 'earnings_in_escrow'), 'R480.75');
+    expect(
+      find.text('Test earnings released'),
+      findsNothing,
+      reason: 'test entries only in the test ledger sheet',
+    );
+  });
+
+  testWidgets('a stylist who is not enrolled sees no test funds',
+      (tester) async {
+    when(repo.getEarnings)
+        .thenAnswer((_) async => _ok(problematicEarningsResponse()));
+
+    await pumpScreen(tester);
+
+    expect(find.byKey(const Key('test_funds_card')), findsNothing);
+    expect(find.textContaining('TEST FUNDS'), findsNothing);
+  });
+
   testWidgets('zero earnings and no transactions show zeros, not a crash',
       (tester) async {
     when(repo.getEarnings)

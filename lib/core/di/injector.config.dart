@@ -211,6 +211,10 @@ Future<_i174.GetIt> $initGetIt(
       () => _i643.SignupCubit(gh<_i345.AuthenticationRepository>()));
   gh.factory<_i97.VerifyEmailCubit>(
       () => _i97.VerifyEmailCubit(gh<_i345.AuthenticationRepository>()));
+  gh.factory<_i455.DisputesCubit>(() => _i455.DisputesCubit(
+        gh<_i990.ProfileRepository>(),
+        refreshBus: gh<_i501.AppRefreshBus>(),
+      ));
   gh.factory<_i1025.CustomerProfileMgtCubit>(
       () => _i1025.CustomerProfileMgtCubit(
             gh<_i990.ProfileRepository>(),
@@ -252,8 +256,6 @@ Future<_i174.GetIt> $initGetIt(
       () => _i570.SellerPersonalDetailsCubit(gh<_i990.ProfileRepository>()));
   gh.factory<_i159.SellerWorksCubit>(
       () => _i159.SellerWorksCubit(gh<_i990.ProfileRepository>()));
-  gh.factory<_i455.DisputesCubit>(
-      () => _i455.DisputesCubit(gh<_i990.ProfileRepository>()));
   gh.factory<_i570.StylistOnboardCubit>(
       () => _i570.StylistOnboardCubit(gh<_i990.ProfileRepository>()));
   gh.factory<_i289.IdentityVerificationCubit>(

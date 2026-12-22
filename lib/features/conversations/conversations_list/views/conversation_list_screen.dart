@@ -12,6 +12,7 @@ import 'package:snip_fair/core/presentation/widgets/custom_appbar.dart';
 import 'package:snip_fair/core/services/chat_draft_service.dart';
 import 'package:snip_fair/features/conversations/cubit/conversations_cubit.dart';
 import 'package:snip_fair/features/conversations/conversations_list/widgets/unread_count_badge.dart';
+import 'package:snip_fair/features/conversations/widgets/chat_customer_link.dart';
 import 'package:snip_fair/core/domain/entities/chat_conversations_list/chat_conversation.dart';
 
 @RoutePage()
@@ -96,8 +97,24 @@ class _ConversationListScreenState extends State<ConversationListScreen> {
                             currentUserId == conversation.recipientId;
                         final unreadCount =
                             unreadCountFor(conversation, currentUserId);
-                        return ListTile(
-                          leading: CircleAvatar(
+                        // Stylist ↔ customer: the photo and name open the
+                        // customer's profile (authorized per booking by the
+                        // backend); the rest of the row opens the chat.
+                        final participant = ChatParticipant.other(
+                          currentUserId: currentUserId,
+                          recipient: conversation.recipient,
+                          initiator: conversation.initiator,
+                        );
+                        final profileCustomerId =
+                            participant?.customerIdForStylist(
+                          viewerIsStylist:
+                              context.read<AppCubit>().state.isStylist,
+                        );
+                        void openProfile() => openChatCustomerProfile(
+                              context,
+                              profileCustomerId!,
+                            );
+                        final avatar = CircleAvatar(
                             backgroundImage: isInitiator &&
                                     conversation.recipient?.avatar != null
                                 ? CachedNetworkImageProvider(
@@ -119,16 +136,62 @@ class _ConversationListScreenState extends State<ConversationListScreen> {
                                         conversation.initiator?.avatar == null
                                     ? const Icon(Icons.person)
                                     : null,
-                          ),
+                        );
+                        final name = AppText(
+                          text: isInitiator
+                              ? conversation.recipient?.name ?? 'Unknown'
+                              : conversation.initiator?.name ?? 'Unknown',
+                          fontWeight: unreadCount > 0
+                              ? FontWeight.w700
+                              : FontWeight.w400,
+                          maxLines: profileCustomerId == null ? null : 1,
+                          overflow: profileCustomerId == null
+                              ? null
+                              : TextOverflow.ellipsis,
+                        );
+                        return ListTile(
+                          key: Key('conversation-row-${conversation.id}'),
+                          leading: profileCustomerId == null
+                              ? avatar
+                              : Semantics(
+                                  button: true,
+                                  label: "View ${participant!.displayName}'s "
+                                      'profile',
+                                  excludeSemantics: true,
+                                  child: InkWell(
+                                    key: Key(
+                                      'conversation-customer-avatar-'
+                                      '${conversation.id}',
+                                    ),
+                                    customBorder: const CircleBorder(),
+                                    onTap: openProfile,
+                                    // 48 pt target around the 40 pt photo.
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(4),
+                                      child: avatar,
+                                    ),
+                                  ),
+                                ),
                           tileColor: Colors.white,
-                          title: AppText(
-                            text: isInitiator
-                                ? conversation.recipient?.name ?? 'Unknown'
-                                : conversation.initiator?.name ?? 'Unknown',
-                            fontWeight: unreadCount > 0
-                                ? FontWeight.w700
-                                : FontWeight.w400,
-                          ),
+                          title: profileCustomerId == null
+                              ? name
+                              : Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: InkWell(
+                                    key: Key(
+                                      'conversation-customer-name-'
+                                      '${conversation.id}',
+                                    ),
+                                    borderRadius: BorderRadius.circular(4),
+                                    onTap: openProfile,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 2,
+                                      ),
+                                      child: name,
+                                    ),
+                                  ),
+                                ),
                           subtitle: _buildSubtitle(context, conversation),
                           trailing: Column(
                             crossAxisAlignment: CrossAxisAlignment.end,

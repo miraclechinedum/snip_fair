@@ -11,6 +11,7 @@ import 'package:snip_fair/core/presentation/theme/app_textstyle.dart';
 import 'package:very_good_infinite_list/very_good_infinite_list.dart';
 import 'package:snip_fair/core/presentation/widgets/custom_appbar.dart';
 import 'package:snip_fair/core/presentation/widgets/list_load_error.dart';
+import 'package:snip_fair/core/presentation/widgets/test_funds_card.dart';
 import 'package:snip_fair/core/presentation/widgets/buttons/custom_button.dart';
 import 'package:snip_fair/core/presentation/widgets/custom_text_field.dart';
 import 'package:snip_fair/features/account/customer/profile_management/cubit/customer_profile_mgt_cubit.dart';
@@ -48,6 +49,15 @@ class CustomerWalletScreen extends StatelessWidget {
               child: Column(
                 children: [
                   _buildWalletBalanceCard(context, cubit),
+                  // Only for an account the server enrolled in app testing
+                  // (null for everyone else): its own card and ledger, never
+                  // added to the real balance or the transaction history.
+                  if (cubit.state.walletState.data?.testFunds != null) ...[
+                    8.verticalSpace,
+                    TestFundsCard(
+                      testFunds: cubit.state.walletState.data?.testFunds,
+                    ),
+                  ],
                   12.verticalSpace,
                   TextButton(
                     onPressed: () {
@@ -190,8 +200,13 @@ class CustomerWalletScreen extends StatelessWidget {
               color: Colors.white,
             ),
           ),
-          const AppText(
-            text: 'Current Balance',
+          AppText(
+            key: const Key('wallet_real_balance_label'),
+            // Named "Real Wallet Balance" when test funds are shown beside it,
+            // so the two can't be confused.
+            text: cubit.state.walletState.data?.testFunds != null
+                ? 'Real Wallet Balance'
+                : 'Current Balance',
             color: Colors.white,
             fontSize: 12,
           ),

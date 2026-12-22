@@ -1,6 +1,6 @@
 name: snip_fair
 description: Snipfair App
-version: 1.0.32+33
+version: 1.0.32+42
 publish_to: none
 
 environment:
@@ -75,8 +75,10 @@ dependencies:
   share_plus: 11.1.0
   # Veris Capture (face liveness only). Pinned exactly: the package has no verified publisher on
   # pub.dev, so every upgrade is a deliberate, reviewed change (see the Laravel repo,
-  # docs/FACE_VERIFICATION.md, "Veris").
-  veris_capture: 1.3.0
+  # docs/FACE_VERIFICATION.md, "Veris"). 1.4.0 bundles the iOS SDK (VerisCaptureSDK.xcframework):
+  # no `pod 'VerisCapture'` line in ios/Podfile. Android needs Google Play services on the phone
+  # and core library desugaring (desugar_jdk_libs 2.1.5, android/app/build.gradle).
+  veris_capture: 1.4.0
 
 dependency_overrides:
   vector_math: ^2.2.0

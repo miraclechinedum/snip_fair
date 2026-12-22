@@ -191,6 +191,10 @@ abstract class ProfileRepository {
     List<ScheduleParams>? schedules,
   });
 
+  /// Reports genuine foreground use of the app (stylists). Only
+  /// `StylistActivityReporter` calls it, when the app is in the foreground.
+  Future<ApiResult<SimpleResponse>> reportStylistActivity();
+
   Future<ApiResult<StylistEarnings>> getEarnings();
 
   Future<ApiResult<EscrowBreakdown>> getStylistEscrowBreakdown();
@@ -241,7 +245,9 @@ abstract class ProfileRepository {
     required String messageId,
   });
 
-  Future<ApiResult<DisputeList>> getDisputes();
+  /// `GET /dispute/list` (cursor-paginated). [cursor] is the previous
+  /// page's `next_cursor`; [perPage] is capped by the server (5–50).
+  Future<ApiResult<DisputeList>> getDisputes({String? cursor, int? perPage});
 
   /// `POST /wallet/withdraw`. [idempotencyKey] identifies the withdrawal
   /// attempt: resend the same key (with the same details) to retry it.
@@ -625,6 +631,10 @@ class ProfileRepoImpl implements ProfileRepository {
       _remoteSource.getAvailability();
 
   @override
+  Future<ApiResult<SimpleResponse>> reportStylistActivity() =>
+      _remoteSource.reportStylistActivity();
+
+  @override
   Future<ApiResult<SimpleResponse>> updateAvailability({
     bool? isAvailable,
     List<ScheduleParams>? schedules,
@@ -728,7 +738,8 @@ class ProfileRepoImpl implements ProfileRepository {
       _remoteSource.startConversation(recipientId: recipientId);
 
   @override
-  Future<ApiResult<DisputeList>> getDisputes() => _remoteSource.getDisputes();
+  Future<ApiResult<DisputeList>> getDisputes({String? cursor, int? perPage}) =>
+      _remoteSource.getDisputes(cursor: cursor, perPage: perPage);
 
   @override
   Future<ApiResult<SimpleResponse>> updateCustomerProfile({

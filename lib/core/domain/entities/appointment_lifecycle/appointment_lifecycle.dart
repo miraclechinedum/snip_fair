@@ -179,6 +179,11 @@ abstract final class AppointmentAction {
   static const checkin = 'checkin';
   static const requestPayment = 'request_payment';
 
+  /// Two-way reviews (stylist): this booking's customer profile, and
+  /// reviewing that customer after completion.
+  static const viewCustomerProfile = 'view_customer_profile';
+  static const reviewCustomer = 'review_customer';
+
   /// Any of these shows the safety panel.
   static const safetyPanelActions = {share, shareLocation, safety, checkin};
 }

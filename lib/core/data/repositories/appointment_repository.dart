@@ -1,4 +1,5 @@
 import 'package:injectable/injectable.dart';
+import 'package:snip_fair/core/domain/entities/customer_reviews/customer_reviews.dart';
 import 'package:snip_fair/features/appointments/update_create_appointment/data/booking_attempt.dart';
 import 'package:snip_fair/core/domain/entities/appointment_lifecycle/appointment_lifecycle.dart';
 import 'package:snip_fair/core/network/api_result.dart';
@@ -145,6 +146,41 @@ abstract class AppointmentRepository {
     String id, {
     required String comment,
     required List<String> images,
+  });
+
+  /// Two-way reviews (stylist): the customer of THIS booking, and reviewing
+  /// them after a completed booking.
+  Future<ApiResult<StylistCustomerProfile>> getStylistCustomerProfile(
+    String appointmentId, {
+    int page = 1,
+  });
+  Future<ApiResult<SimpleResponse>> reviewCustomerAsStylist(
+    String appointmentId,
+    StylistCustomerReviewInput input,
+  );
+
+  /// Two-way reviews (customer): my two collections, kept apart.
+  Future<ApiResult<ReceivedCustomerReviews>> getMyReceivedReviews({
+    int page = 1,
+  });
+  Future<ApiResult<WrittenStylistReviewPage>> getMyWrittenReviews({
+    int page = 1,
+  });
+  Future<ApiResult<SimpleResponse>> reportReceivedReview(
+    int reviewId, {
+    required String reason,
+    String? details,
+  });
+
+  /// Two-way reviews (stylist): reviews customers wrote about me (published
+  /// only), and reporting one to Snipfair.
+  Future<ApiResult<CustomerReviewPage>> getStylistReceivedReviews({
+    int page = 1,
+  });
+  Future<ApiResult<SimpleResponse>> reportStylistReview(
+    int reviewId, {
+    required String reason,
+    String? details,
   });
 
   Future<ApiResult<SimpleResponse>> reviewCustomerAppointment(
@@ -422,6 +458,62 @@ class AppointmentRepoImpl implements AppointmentRepository {
         id,
         comment: comment,
         images: images,
+      );
+
+  @override
+  Future<ApiResult<StylistCustomerProfile>> getStylistCustomerProfile(
+    String appointmentId, {
+    int page = 1,
+  }) =>
+      _remoteSource.getStylistCustomerProfile(appointmentId, page: page);
+
+  @override
+  Future<ApiResult<SimpleResponse>> reviewCustomerAsStylist(
+    String appointmentId,
+    StylistCustomerReviewInput input,
+  ) =>
+      _remoteSource.reviewCustomerAsStylist(appointmentId, input);
+
+  @override
+  Future<ApiResult<ReceivedCustomerReviews>> getMyReceivedReviews({
+    int page = 1,
+  }) =>
+      _remoteSource.getMyReceivedReviews(page: page);
+
+  @override
+  Future<ApiResult<WrittenStylistReviewPage>> getMyWrittenReviews({
+    int page = 1,
+  }) =>
+      _remoteSource.getMyWrittenReviews(page: page);
+
+  @override
+  Future<ApiResult<SimpleResponse>> reportReceivedReview(
+    int reviewId, {
+    required String reason,
+    String? details,
+  }) =>
+      _remoteSource.reportReceivedReview(
+        reviewId,
+        reason: reason,
+        details: details,
+      );
+
+  @override
+  Future<ApiResult<CustomerReviewPage>> getStylistReceivedReviews({
+    int page = 1,
+  }) =>
+      _remoteSource.getStylistReceivedReviews(page: page);
+
+  @override
+  Future<ApiResult<SimpleResponse>> reportStylistReview(
+    int reviewId, {
+    required String reason,
+    String? details,
+  }) =>
+      _remoteSource.reportStylistReview(
+        reviewId,
+        reason: reason,
+        details: details,
       );
 
   @override

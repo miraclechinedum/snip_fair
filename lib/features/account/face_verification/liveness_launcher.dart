@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:snip_fair/core/domain/entities/face_verification/face_verification.dart';
+import 'package:snip_fair/features/account/face_verification/face_capture_diagnostics.dart';
 import 'package:snip_fair/features/account/face_verification/veris_liveness_launcher.dart';
 
 /// What happened in the provider's camera flow, as the app saw it.
@@ -17,8 +18,17 @@ enum LivenessOutcome {
   /// The user (or the app) cancelled.
   canceled,
 
+  /// The camera flow ended without a usable view of the face (no face,
+  /// too close/far, too dark, moving, covered, unclear). A positioning or
+  /// conditions problem, NOT a liveness verdict: [LivenessRunResult.guidance]
+  /// says what to change before trying again.
+  captureIncomplete,
+
   /// Camera permission was denied.
   cameraPermissionDenied,
+
+  /// The front camera could not be opened (in use elsewhere, or missing).
+  cameraUnavailable,
 
   /// No network, or the provider could not be reached.
   networkError,
@@ -45,17 +55,51 @@ enum LivenessOutcome {
   notSupported,
 }
 
+/// Why the provider's camera could not get a usable view of the face, as
+/// reported by the provider's own detector when its flow ended. Only reasons
+/// the detector actually reports are listed; nothing here is inferred.
+enum FaceGuidance {
+  noFace,
+  multipleFaces,
+  tooClose,
+  tooFar,
+  poorLighting,
+  motion,
+  occluded,
+  unclearImage,
+}
+
 /// The outcome of one camera flow. [signedResult] (Veris) is passed to the
 /// backend as-is: never decoded, trusted or logged here ([toString] hides it).
 @immutable
 class LivenessRunResult {
-  const LivenessRunResult(this.outcome, {this.signedResult});
+  const LivenessRunResult(
+    this.outcome, {
+    this.signedResult,
+    this.guidance,
+    this.diagnostics,
+  });
 
   final LivenessOutcome outcome;
   final String? signedResult;
 
+  /// For [LivenessOutcome.captureIncomplete]: what to change.
+  final FaceGuidance? guidance;
+
+  /// What the SDK did (statuses, error code, timing); never biometric.
+  final LivenessRunDiagnostics? diagnostics;
+
+  LivenessRunResult withDiagnostics(LivenessRunDiagnostics diagnostics) =>
+      LivenessRunResult(
+        outcome,
+        signedResult: signedResult,
+        guidance: guidance,
+        diagnostics: diagnostics,
+      );
+
   @override
   String toString() => 'LivenessRunResult(${outcome.name}, '
+      '${guidance == null ? '' : 'guidance: ${guidance!.name}, '}'
       'hasSignedResult: ${signedResult?.isNotEmpty ?? false})';
 }
 

@@ -5,6 +5,7 @@ import 'package:auto_route/auto_route.dart';
 import 'package:auto_route/annotations.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:snip_fair/core/di/injector.dart';
+import 'package:snip_fair/core/domain/entities/customer_wallet_transaction_list/datum.dart';
 import 'package:snip_fair/core/utils/app_helper.dart';
 import 'package:snip_fair/core/routing/routes.gr.dart';
 import 'package:keyboard_actions/keyboard_actions.dart';
@@ -15,6 +16,7 @@ import 'package:snip_fair/core/presentation/widgets/dialogs.dart';
 import 'package:snip_fair/core/presentation/theme/app_colors.dart';
 import 'package:snip_fair/core/presentation/widgets/app_text.dart';
 import 'package:snip_fair/core/presentation/widgets/modal_pill.dart';
+import 'package:snip_fair/core/presentation/widgets/test_funds_card.dart';
 import 'package:snip_fair/core/presentation/theme/app_textstyle.dart';
 import 'package:very_good_infinite_list/very_good_infinite_list.dart';
 import 'package:snip_fair/core/errors/exception/remote_exception.dart';
@@ -95,8 +97,11 @@ class SellerEarningScreen extends StatelessWidget implements AutoRouteWrapper {
   static String recoveredWithdrawalMessage(WithdrawalRecord withdrawal) {
     final amount = withdrawal.amount.formatAmount();
     final status = switch (withdrawal.status) {
+      WithdrawalRecordStatus.awaitingApproval =>
+        'Your withdrawal request for $amount was received and is waiting '
+            'for Snipfair to review it. It has not been paid yet.',
       WithdrawalRecordStatus.pending =>
-        'Your withdrawal request for $amount was received and is waiting to '
+        'Your withdrawal request for $amount was approved and is waiting to '
             'be sent to your bank. It has not been paid yet.',
       WithdrawalRecordStatus.processing =>
         'Your withdrawal request for $amount was received and is being '
@@ -224,6 +229,24 @@ class SellerEarningScreen extends StatelessWidget implements AutoRouteWrapper {
     return message.isEmpty ? fallback : message;
   }
 
+  /// Status badge colour for a Transactions row: a withdrawal's client status
+  /// when the server sends one (green only once paid out), otherwise the
+  /// row's own status.
+  static Color transactionBadgeColor(UserTransaction transaction) {
+    if (withdrawalClientStatusLabel(transaction) != null) {
+      return switch (withdrawalClientStatusSucceeded(transaction)) {
+        true => Colors.green,
+        false => AppColors.contentColorRed,
+        null => AppColors.contentColorOrange,
+      };
+    }
+    return switch (transaction.status) {
+      'approved' || 'completed' => Colors.green,
+      'pending' || 'processing' => AppColors.contentColorOrange,
+      _ => AppColors.contentColorRed,
+    };
+  }
+
   /// Success copy for an accepted (HTTP 204) withdrawal. It is a request,
   /// not a completed transfer: the bank payout happens afterwards.
   static String withdrawalSubmittedMessage(WithdrawalSubmission submission) {
@@ -233,9 +256,10 @@ class SellerEarningScreen extends StatelessWidget implements AutoRouteWrapper {
           'so it was not submitted again. You can follow its progress in '
           'Transactions.';
     }
-    return 'Your withdrawal request for $amount has been submitted. The '
-        'transfer to your bank has not completed yet. You can follow its '
-        'progress in Transactions.';
+    return 'Your withdrawal request for $amount has been submitted for '
+        'review. Snipfair reviews every request before it is sent to your '
+        'bank, so it has not been paid yet. You can follow its progress in '
+        'Transactions.';
   }
 
   /// The message for a failed payout action: the backend's own message when
@@ -671,15 +695,9 @@ class _TransactionsWidgetState extends State<TransactionsWidget> {
                       ),
                       Container(
                         decoration: BoxDecoration(
-                          color: transaction.status == 'approved' ||
-                                  transaction.status == 'completed'
-                              ? Colors.green.withValues(alpha: 0.2)
-                              : transaction.status == 'pending' ||
-                                      transaction.status == 'processing'
-                                  ? AppColors.contentColorOrange
-                                      .withValues(alpha: 0.2)
-                                  : AppColors.contentColorRed
-                                      .withValues(alpha: 0.2),
+                          color: SellerEarningScreen.transactionBadgeColor(
+                            transaction,
+                          ).withValues(alpha: 0.2),
                           // Adjust colors as needed
                           // color: AppColors.grey2,
                           // Adjust colors as needed
@@ -696,13 +714,9 @@ class _TransactionsWidgetState extends State<TransactionsWidget> {
                             transaction,
                             refundedWithdrawalIds: refundedWithdrawals,
                           ),
-                          color: transaction.status == 'approved' ||
-                                  transaction.status == 'completed'
-                              ? Colors.green
-                              : transaction.status == 'pending' ||
-                                      transaction.status == 'processing'
-                                  ? AppColors.contentColorOrange
-                                  : AppColors.contentColorRed,
+                          color: SellerEarningScreen.transactionBadgeColor(
+                            transaction,
+                          ),
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
                         ),
@@ -751,6 +765,12 @@ class OverviewWidget extends StatelessWidget {
           children: [
             if (cubit.state.earnings.hasError) ...[
               _EarningsLoadError(onRetry: cubit.getEarnings),
+              12.verticalSpace,
+            ],
+            // Test earnings of an account enrolled in app testing only: kept
+            // apart from the real figures below, never withdrawable.
+            if (cubit.state.earnings.data?.testFunds != null) ...[
+              TestFundsCard(testFunds: cubit.state.earnings.data?.testFunds),
               12.verticalSpace,
             ],
             Container(
@@ -1201,8 +1221,7 @@ class _RequestPayoutFormWidgetState extends State<RequestPayoutFormWidget> {
     }
     // New requests only: a retry resends its unresolved attempt unchanged.
     // Compared in whole cents (the amount has at most two decimals).
-    if ((_amount * 100).round() <
-        SellerEarningScreen.minimumWithdrawalCents) {
+    if ((_amount * 100).round() < SellerEarningScreen.minimumWithdrawalCents) {
       AppHelper.showSnackBar(
         context,
         message: SellerEarningScreen.minimumWithdrawalMessage,

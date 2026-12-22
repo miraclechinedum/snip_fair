@@ -162,7 +162,12 @@ void main() {
       repo = _MockProfileRepository();
       bus = AppRefreshBus();
       calls = 0;
-      when(repo.getDisputes).thenAnswer((_) async {
+      when(
+        () => repo.getDisputes(
+          cursor: any(named: 'cursor'),
+          perPage: any(named: 'perPage'),
+        ),
+      ).thenAnswer((_) async {
         calls++;
         return ApiResult.success(
           data: DisputeList(
@@ -223,7 +228,12 @@ void main() {
 
     test('a failed background refresh keeps the list', () async {
       await cubit.fetchDisputes();
-      when(repo.getDisputes).thenAnswer((_) async => _timeout);
+      when(
+        () => repo.getDisputes(
+          cursor: any(named: 'cursor'),
+          perPage: any(named: 'perPage'),
+        ),
+      ).thenAnswer((_) async => _timeout);
       bus.publish(const RefreshTopic.disputes());
       await _settle();
       expect(cubit.state.disputes.single.status, 'open');

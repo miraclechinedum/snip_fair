@@ -193,7 +193,8 @@ gradle.taskGraph.whenReady { graph ->
 
 dependencies {
     implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.9.20"
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    // 2.1.5: the minimum the Veris Capture 1.4.0 AAR requires (checkAarMetadata).
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     implementation("androidx.window:window:1.0.0")
     implementation("androidx.window:window-java:1.0.0")
     // Import the Firebase BoM

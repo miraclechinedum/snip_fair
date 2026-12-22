@@ -122,7 +122,15 @@ void main() {
       LivenessOutcome.providerUnavailable,
     ),
     'SDK error': (
+      {'type': 'error', 'errorCode': 9999, 'message': 'x'},
+      LivenessOutcome.error,
+    ),
+    'SDK error: camera permission denied': (
       {'type': 'error', 'errorCode': 5001, 'message': 'x'},
+      LivenessOutcome.cameraPermissionDenied,
+    ),
+    'SDK error with a liveness code is still only an error': (
+      {'type': 'error', 'errorCode': 2001, 'message': 'x'},
       LivenessOutcome.error,
     ),
     'platform exception': (
@@ -149,6 +157,86 @@ void main() {
     });
   }
 
+  group('failure codes (identical on iOS and Android)', () {
+    Map<String, Object?> failure(int code) => {
+          'type': 'failure',
+          'errorCode': code,
+          'reason': 'x',
+          'retryable': true,
+        };
+
+    // The provider detector's own reasons: the camera never got a usable
+    // view of the face. Guidance, not a liveness verdict.
+    const positioning = <int, FaceGuidance>{
+      1001: FaceGuidance.noFace,
+      1002: FaceGuidance.multipleFaces,
+      1003: FaceGuidance.tooClose,
+      1004: FaceGuidance.tooFar,
+      1005: FaceGuidance.poorLighting,
+      1006: FaceGuidance.motion,
+      1007: FaceGuidance.occluded,
+      1008: FaceGuidance.unclearImage,
+      1009: FaceGuidance.unclearImage,
+    };
+    for (final MapEntry(key: code, value: guidance) in positioning.entries) {
+      test('$code → capture incomplete (${guidance.name})', () async {
+        native = (call) =>
+            call.method == 'initialise' ? ready() : failure(code);
+
+        final result = await launcher.run(session);
+
+        expect(result.outcome, LivenessOutcome.captureIncomplete);
+        expect(result.guidance, guidance);
+        expect(result.signedResult, isNull);
+      });
+    }
+
+    // Liveness, spoofing and too many attempts stay a FAILED check, and so
+    // does anything unknown: never better than failed.
+    for (final code in [2001, 2002, 2003, 2004, 3001, 3002, 4001, 0, 7777]) {
+      test('$code → failed, no guidance, no signed result', () async {
+        native = (call) =>
+            call.method == 'initialise' ? ready() : failure(code);
+
+        final result = await launcher.run(session);
+
+        expect(result.outcome, LivenessOutcome.failed);
+        expect(result.guidance, isNull);
+        expect(result.signedResult, isNull);
+      });
+    }
+
+    const system = <int, LivenessOutcome>{
+      4002: LivenessOutcome.timeout,
+      4003: LivenessOutcome.error,
+      5001: LivenessOutcome.cameraPermissionDenied,
+      5002: LivenessOutcome.cameraUnavailable,
+      5003: LivenessOutcome.error,
+      5004: LivenessOutcome.networkError,
+      5005: LivenessOutcome.providerUnavailable,
+    };
+    for (final MapEntry(key: code, value: outcome) in system.entries) {
+      test('$code → ${outcome.name}', () async {
+        native = (call) =>
+            call.method == 'initialise' ? ready() : failure(code);
+
+        final result = await launcher.run(session);
+
+        expect(result.outcome, outcome);
+        expect(result.signedResult, isNull);
+      });
+    }
+
+    test('the guidance is visible in toString, the signed result never',
+        () {
+      const r = LivenessRunResult(
+        LivenessOutcome.captureIncomplete,
+        guidance: FaceGuidance.tooFar,
+      );
+      expect(r.toString(), contains('tooFar'));
+    });
+  });
+
   for (final (init, outcome) in [
     (
       {'status': 'gracePeriod', 'plan': ''},
@@ -174,6 +262,48 @@ void main() {
     await launcher.run(session);
     await launcher.run(session);
     expect(calls.where((c) => c.method == 'initialise'), hasLength(2));
+  });
+
+  // veris_capture 1.4.0: iOS reports SDK errors in the Android "failure"
+  // shape, with a machine-readable reasonCode.
+  test('after a not-initialised failure (5003) the next check initialises '
+      'again', () async {
+    native = (call) => call.method == 'initialise'
+        ? ready()
+        : {
+            'type': 'failure',
+            'errorCode': 5003,
+            'reasonCode': 'SDK_NOT_INITIALISED',
+            'reason': 'x',
+            'retryable': false,
+          };
+    final first = await launcher.run(session);
+    await launcher.run(session);
+    expect(first.outcome, LivenessOutcome.error);
+    expect(calls.where((c) => c.method == 'initialise'), hasLength(2));
+  });
+
+  test('after any other failure the SDK stays initialised', () async {
+    native = (call) => call.method == 'initialise'
+        ? ready()
+        : {
+            'type': 'failure',
+            'errorCode': 3001,
+            'reasonCode': 'SPOOF_DETECTED',
+            'reason': 'x',
+            'retryable': true,
+          };
+    final first = await launcher.run(session);
+    await launcher.run(session);
+    expect(first.outcome, LivenessOutcome.failed);
+    expect(first.signedResult, isNull);
+    expect(calls.where((c) => c.method == 'initialise'), hasLength(1));
+  });
+
+  test('the capture is asked for at medium strictness, as with 1.3.x',
+      () async {
+    await launcher.run(session);
+    expect(argsOf('startVerification')['strictness'], 'medium');
   });
 
   test('another provider, or missing launch values: nothing runs', () async {
